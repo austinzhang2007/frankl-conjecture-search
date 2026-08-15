@@ -1,0 +1,4 @@
+# Union-closed, but element 1 occurs twice.
+00
+01
+11

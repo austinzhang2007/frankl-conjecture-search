@@ -1,0 +1,4 @@
+# {1} union {2} = {1,2}, which is absent
+00
+01
+10
