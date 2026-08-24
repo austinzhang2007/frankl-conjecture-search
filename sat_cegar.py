@@ -62,8 +62,11 @@ def solve_sat_cegar(
     cut_cache: Path | None = None,
     exact_cap_frequency_elements: int | None = None,
     minimal_universe_reductions: bool = False,
+    conflict_budget: int | None = None,
 ) -> SatCegarResult:
     subset_count = 1 << universe_size
+    if conflict_budget is not None and conflict_budget <= 0:
+        raise ValueError("conflict budget must be positive")
     if not 0 <= minimum_cap_frequency_elements <= universe_size:
         raise ValueError("minimum cap-frequency element count is out of range")
     if exact_cap_frequency_elements is not None and not (
@@ -128,7 +131,21 @@ def solve_sat_cegar(
         _write_cut_cache(cut_cache, cuts)
 
         for round_number in range(1, max_rounds + 1):
-            if not solver.solve():
+            if conflict_budget is None:
+                status = solver.solve()
+            else:
+                solver.conf_budget(conflict_budget)
+                status = solver.solve_limited()
+            if status is None:
+                _write_cut_cache(cut_cache, cuts)
+                return SatCegarResult(
+                    "solver_limit",
+                    None,
+                    round_number,
+                    len(cuts),
+                    time.monotonic() - started,
+                )
+            if not status:
                 _write_cut_cache(cut_cache, cuts)
                 return SatCegarResult(
                     "infeasible",
@@ -326,6 +343,7 @@ def main() -> int:
     parser.add_argument("--cut-cache", type=Path)
     parser.add_argument("--exact-cap-frequency-elements", type=int)
     parser.add_argument("--minimal-universe-reductions", action="store_true")
+    parser.add_argument("--conflict-budget", type=int)
     parser.add_argument(
         "--output-directory", type=Path, default=Path("results/sat_cegar")
     )
@@ -343,11 +361,13 @@ def main() -> int:
             args.cut_cache,
             args.exact_cap_frequency_elements,
             args.minimal_universe_reductions,
+            args.conflict_budget,
         )
         summary = {
             "universe_size": args.universe_size,
             "family_size": args.family_size,
             "frequency_cap": args.frequency_cap,
+            "conflict_budget": args.conflict_budget,
             "include_empty": include_empty,
             "status": result.status,
             "rounds": result.rounds,

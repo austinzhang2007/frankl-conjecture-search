@@ -9,6 +9,8 @@ from unittest.mock import patch
 from heuristic_search import evaluate_family
 import swap_search
 from swap_search import (
+    _embedding_objective_energy,
+    _embedding_objective_key,
     _pair_completion_is_closed,
     _element_pair_distinction_counts,
     _principal_character_conflict_metrics,
@@ -286,6 +288,97 @@ class ClosurePreservingSwapTests(unittest.TestCase):
             ),
             max(count_threshold, separator_threshold),
         )
+
+    def test_embedding_key_prioritizes_threshold_crossing_after_cover_fits(
+        self,
+    ) -> None:
+        compressed_cover = _embedding_objective_key(
+            lower_bound=33,
+            greedy_columns=10,
+            eligible=10,
+            uncovered=16,
+            barrier_excess=1,
+            separator_pressure=16,
+            character_pressure=3,
+            frequency_cap=32,
+            target_characters=13,
+        )
+        closer_to_cap32 = _embedding_objective_key(
+            lower_bound=33,
+            greedy_columns=12,
+            eligible=11,
+            uncovered=16,
+            barrier_excess=1,
+            separator_pressure=16,
+            character_pressure=2,
+            frequency_cap=32,
+            target_characters=13,
+        )
+        self.assertLess(closer_to_cap32, compressed_cover)
+
+        cover_does_not_fit = _embedding_objective_key(
+            lower_bound=33,
+            greedy_columns=14,
+            eligible=13,
+            uncovered=0,
+            barrier_excess=0,
+            separator_pressure=0,
+            character_pressure=0,
+            frequency_cap=32,
+            target_characters=13,
+        )
+        cover_fits = _embedding_objective_key(
+            lower_bound=33,
+            greedy_columns=13,
+            eligible=10,
+            uncovered=16,
+            barrier_excess=1,
+            separator_pressure=16,
+            character_pressure=3,
+            frequency_cap=32,
+            target_characters=13,
+        )
+        self.assertLess(cover_fits, cover_does_not_fit)
+
+    def test_embedding_energy_follows_threshold_crossing_directions(
+        self,
+    ) -> None:
+        common = {
+            "lower_bound": 33,
+            "uncovered": 16,
+            "barrier_excess": 1,
+            "separator_pressure": 16,
+            "frequency_cap": 32,
+            "target_characters": 13,
+            "target_size": 53,
+        }
+        compressed_cover = _embedding_objective_energy(
+            greedy_columns=10,
+            eligible=10,
+            character_pressure=3,
+            **common,
+        )
+        closer_to_cap32 = _embedding_objective_energy(
+            greedy_columns=12,
+            eligible=11,
+            character_pressure=2,
+            **common,
+        )
+        self.assertLess(closer_to_cap32, compressed_cover)
+
+        cover_does_not_fit = _embedding_objective_energy(
+            greedy_columns=14,
+            eligible=13,
+            character_pressure=0,
+            **common,
+        )
+        cover_fits = _embedding_objective_energy(
+            greedy_columns=13,
+            eligible=10,
+            character_pressure=3,
+            **common,
+        )
+        self.assertLess(cover_fits, cover_does_not_fit)
 
     def test_greedy_principal_cover_is_deterministic_and_separating(
         self,
@@ -1193,6 +1286,10 @@ class ClosurePreservingSwapTests(unittest.TestCase):
             self.assertEqual(
                 details["search_mode"],
                 "sampled-embedding-anneal",
+            )
+            self.assertEqual(
+                details["objective_version"],
+                "threshold-crossing-v2",
             )
             self.assertIsInstance(
                 details["embedding_cap_lower_bound"],

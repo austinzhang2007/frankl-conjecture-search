@@ -494,12 +494,12 @@ def _embedding_objective_key(
         max(0, lower_bound - frequency_cap),
         max(0, greedy_columns - target_characters),
         lower_bound,
-        greedy_columns,
         max(0, target_characters - eligible),
         barrier_excess,
         uncovered,
         separator_pressure,
         character_pressure,
+        greedy_columns,
         -eligible,
     )
 
@@ -524,12 +524,12 @@ def _embedding_objective_energy(
     energy = float(max(0, lower_bound - frequency_cap))
     energy += max(0, greedy_columns - target_characters) / base
     energy += lower_bound / base**2
-    energy += greedy_columns / base**3
-    energy += max(0, target_characters - eligible) / base**4
-    energy += barrier_excess / base**5
-    energy += (uncovered / max(1, pair_bound)) / base**6
-    energy += (separator_pressure / separator_bound) / base**7
-    energy += (character_pressure / character_bound) / base**8
+    energy += max(0, target_characters - eligible) / base**3
+    energy += barrier_excess / base**4
+    energy += (uncovered / max(1, pair_bound)) / base**5
+    energy += (separator_pressure / separator_bound) / base**6
+    energy += (character_pressure / character_bound) / base**7
+    energy += greedy_columns / base**8
     energy += (target_size - min(eligible, target_size)) / base**9
     return energy
 
@@ -2338,6 +2338,7 @@ def main() -> int:
                     {
                         "source": str(args.source),
                         "search_mode": "sampled-embedding-anneal",
+                        "objective_version": "threshold-crossing-v2",
                         "evidence_class": "heuristic",
                         "seed": seed,
                         "frequency_cap": args.principal_character_cap,

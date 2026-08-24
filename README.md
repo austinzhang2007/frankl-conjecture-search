@@ -44,6 +44,10 @@ python3 independent_verifier.py candidate.txt
 ```
 
 第一套验证器使用结构化结果和确定性首个闭包违例；第二套验证器不导入第一套的任何代码，只使用整数、位运算、循环和字典成员查询。
+`character_cover_verifier.py` 进一步不导入任何项目搜索器、MILP 或第三方库，
+从已验证族重建全部主字符，并按列数穷举合格字符的所有子集。它只在
+`--max-eligible` 安全上限内运行，用于把固定半格的最少覆盖列数从求解器
+状态升级为独立整数/bitset 有限计算。
 
 ## 数学约束及其安全性
 
@@ -234,8 +238,10 @@ separating 和无 1/2 元非空成员。beam 允许跨越暂时变差的平台�
 频率阈值。若正频率的第 13 小值为 `q_13`，每对成员的最低分离字符频率
 的最大值为 `s`，则任何 13 列分离嵌入的 cap 必有
 `L=max(q_13,s)`；这是字符数和逐对分离两个必要条件的直接推论。确定性
-贪心 set cover 列数 `G` 只作精确最少列数的上界，最终仍用 MILP 和两套
-bitset 验证器核对。原 `sampled-character-anneal` 保持独立且种子行为不变。
+贪心 set cover 列数 `G` 只作精确最少列数的上界；MILP 生成嵌入族，
+两套 bitset 验证器核对输出族，而 `character_cover_verifier.py` 以按列数
+穷举独立认证固定半格的最少列数。原 `sampled-character-anneal` 保持独立
+且种子行为不变。
 
 ## 当前结果
 
@@ -311,16 +317,30 @@ bitset 验证器核对。原 `sampled-character-anneal` 保持独立且种子行
   [Round 9 摘要](results/round9_summary.md)。
 - Round 10 的精确谱审计显示，单纯增加 cap26 主字符会把真实 13 列嵌入
   阈值从 cap37 恶化到 cap40/cap41。新嵌入阈值目标确认 empty1/empty0
-  的精确阈值仍为 cap33/cap34，并分别验证了 10/12 列覆盖；HiGHS 报告
-  最少为 10/12，但没有独立下界证书，故列数改进只称 solver-reported。
-  两个重嵌入族仍为 `Delta=13/15`，不是反例；固定中心阴性扫描也不是
-  全局证明。完整参数与哈希见
+  的精确阈值仍为 cap33/cap34。独立纯整数检查器重建各 13 个合格主字符，
+  按列数递增分别检查 8,100/8,191 个子集后认证最少覆盖列数为 10/12；
+  两个重嵌入族
+  仍为 `Delta=13/15`，不是反例。固定中心阴性扫描也不是全局证明。
+  完整参数与哈希见
   [Round 10 摘要](results/round10_summary.md)。
 - Round 10 又把全局 CEGAR 缓存从 476,219 扩到 478,530 条不同的有效
   闭包三元组；两空集分支新增单轮都为 `round_limit`，没有闭合候选、
   UNSAT 或 proof trace。缓存逐行审计 0 错误，SHA-256 为
   `9069d8681331937f854bcdd1f33d0db92aa955678cd6d0a691a6547e498ba8d2`；
   有效 cut 缓存本身仍不是证明证书。
+- Round 11 将嵌入退火词典序改成“先跨越 `L<=cap` 与 `G<=13`，
+  再优化 cap 专属缺陷”，并在输出写入
+  `objective_version=threshold-crossing-v2`。empty1 的五个 500 步诊断
+  均未降低 `L=33`；empty0 把 cap33 未分离行对从 3 降到 2，但重嵌入
+  仍为 cap34、最少 12 列、`Delta=15`。全邻域旧目标下降能把可用字符
+  增到 11，却把 `L` 恶化到 36，说明该方向是权衡而不是 cap34 突破。
+  这是启发式迹象，不是局部或全局无解证明。详见
+  [Round 11 摘要](results/round11_summary.md)。
+- Round 11 的 MILP CEGAR 两分支与新增每次调用 100,000 冲突预算的 PB-SAT
+  两分支各续跑一轮，最终公共缓存为 482,176 条唯一有效三元组，逐行审计
+  0 错误，SHA-256
+  `c115ac02b9d1b750928c0dc0410cf65d03e71f38f17900c0839644367d34f99d`。
+  四次都没有闭合候选、UNSAT 或 proof trace；缓存仍不是证明证书。
 
 没有找到反例，也没有得到 \(13/51\) 或 \(13/53\) 的无解证书。
 
@@ -333,6 +353,8 @@ make verify-swaps
 make verify-round4
 make verify-round5
 make verify-round6
+make verify-round10
+make verify-round11
 
 python3 verifier.py results/best_m13_n51_delta5_empty0_cloned.txt \
   --max-frequency 28

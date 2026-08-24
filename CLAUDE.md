@@ -13,24 +13,29 @@
 ## 怎么跑
 
 ```bash
-make test              # 全量回归（131 个测试）
+make test              # 全量回归（140 个测试）
 make verify-best       # 验证当前最优候选
 # 其余 target 见 Makefile（事实上的操作手册）；注意依赖 PYTHONPATH=.vendor
 ```
 
 ## 现状（2026-08-25 盘点）
 
-- `research_log.md` 已记录到 Round 10。全局 CEGAR 缓存有 478,530 条
+- `research_log.md` 已记录到 Round 11。全局 CEGAR 缓存有 482,176 条
   唯一有效 cuts，SHA-256 为
-  `9069d8681331937f854bcdd1f33d0db92aa955678cd6d0a691a6547e498ba8d2`；
+  `c115ac02b9d1b750928c0dc0410cf65d03e71f38f17900c0839644367d34f99d`；
   它不是 UNSAT 证书。
 - 当前合法 13 位族的最小启发式值仍是非 separating 克隆校准族
   \(\Delta=5\)。最小底集安全搜索的结构合格纪录仍是
   empty1 \(\Delta=13,P=376\)、empty0 \(\Delta=15,P=551\)。
 - Round 10 新增有证明下界 `L` 和贪心覆盖上界 `G` 的
-  `sampled-embedding-anneal`。empty1/empty0 在精确阈值 cap33/cap34
-  分别验证了 10/12 列覆盖；HiGHS 报告最少为 10/12，但没有独立下界
-  证书，故只算 solver-reported 结构进展。`Delta=13/15` 均未改善。
+  `sampled-embedding-anneal`。独立的 `character_cover_verifier.py` 不导入
+  搜索器/MILP，按列数递增枚举各 13 个合格主字符，分别检查 8,100/8,191 个子集，认证
+  empty1/empty0 在 cap33/cap34 的最少覆盖列数为 10/12。`Delta=13/15`
+  均未改善；这不是反例。
+- Round 11 把嵌入退火改为阈值跨越优先，并在 empty0/cap33 把未分离
+  行对从 3 降到 2；精确重嵌入仍为 cap34、12 列、`Delta=15`。
+  本轮两次 PB-SAT 调用均在预算内得到非闭合模型，故最终为
+  `round_limit`；预算耗尽会立即返回 `solver_limit`，不会误报 UNSAT。
 - 项目现已初始化 git，`results/`、`proofs/`、`.vendor/` 和
   `tools/drat-trim/` 的大产物由 `.gitignore` 排除；小型 Markdown
   实验摘要可以入库。当前工作分支使用 `codex/` 前缀。

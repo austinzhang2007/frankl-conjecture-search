@@ -1,6 +1,6 @@
 PYTHON ?= $(shell command -v python3.13 >/dev/null 2>&1 && echo python3.13 || echo python3)
 
-.PHONY: test verify-best verify-structured verify-swaps verify-round4 verify-round5 verify-round6 small-proofs
+.PHONY: test verify-best verify-structured verify-swaps verify-round4 verify-round5 verify-round6 verify-round10 verify-round11 small-proofs
 
 test:
 	PYTHONPATH=.vendor $(PYTHON) -m unittest discover -v
@@ -56,6 +56,19 @@ verify-round6:
 	$(PYTHON) independent_verifier.py results/cap30_relaxed_sf_valid_delta13.txt --universe-size 13 --expected-size 51 --max-frequency 32
 	$(PYTHON) verifier.py results/steepest_relaxed_n51_empty0_delta15.txt --universe-size 13 --expected-size 51 --max-frequency 33
 	$(PYTHON) independent_verifier.py results/steepest_relaxed_n51_empty0_delta15.txt --universe-size 13 --expected-size 51 --max-frequency 33
+
+verify-round10:
+	$(PYTHON) verifier.py results/round10_embedding_cap33_empty1_seed2026082412_embedded.txt --expected-size 53 --max-frequency 33
+	$(PYTHON) independent_verifier.py results/round10_embedding_cap33_empty1_seed2026082412_embedded.txt --expected-size 53 --max-frequency 33
+	$(PYTHON) character_cover_verifier.py results/round10_embedding_cap33_empty1_seed2026082412_embedded.txt --frequency-cap 33
+	$(PYTHON) verifier.py results/round10_embedding_cap34_empty0_seed2026082421_embedded.txt --expected-size 53 --max-frequency 34
+	$(PYTHON) independent_verifier.py results/round10_embedding_cap34_empty0_seed2026082421_embedded.txt --expected-size 53 --max-frequency 34
+	$(PYTHON) character_cover_verifier.py results/round10_embedding_cap34_empty0_seed2026082421_embedded.txt --frequency-cap 34
+
+verify-round11:
+	$(PYTHON) verifier.py results/round11_threshold_cap34_empty0_seed2026082541_embedded.txt --expected-size 53 --max-frequency 34
+	$(PYTHON) independent_verifier.py results/round11_threshold_cap34_empty0_seed2026082541_embedded.txt --expected-size 53 --max-frequency 34
+	$(PYTHON) character_cover_verifier.py results/round11_threshold_cap34_empty0_seed2026082541_embedded.txt --frequency-cap 34
 
 small-proofs:
 	PYTHONPATH=.vendor $(PYTHON) sat_prove_small.py --max-universe-size 6

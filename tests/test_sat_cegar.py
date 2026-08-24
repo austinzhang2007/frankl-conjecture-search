@@ -38,6 +38,38 @@ class SatCegarTests(unittest.TestCase):
         self.assertEqual(result.status, "feasible")
         self.assertEqual(result.family, (0, 1, 2, 3))
 
+    def test_global_search_accepts_per_call_conflict_budget(self) -> None:
+        result = solve_sat_cegar(
+            universe_size=2,
+            family_size=4,
+            frequency_cap=2,
+            include_empty=True,
+            max_rounds=20,
+            conflict_budget=100,
+        )
+        self.assertEqual(result.status, "feasible")
+        with self.assertRaisesRegex(ValueError, "conflict budget"):
+            solve_sat_cegar(
+                universe_size=2,
+                family_size=4,
+                frequency_cap=2,
+                include_empty=True,
+                max_rounds=1,
+                conflict_budget=0,
+            )
+
+    def test_global_conflict_budget_exhaustion_is_not_infeasible(self) -> None:
+        result = solve_sat_cegar(
+            universe_size=4,
+            family_size=10,
+            frequency_cap=4,
+            include_empty=True,
+            max_rounds=1,
+            conflict_budget=1,
+        )
+        self.assertEqual(result.status, "solver_limit")
+        self.assertIsNone(result.family)
+
     def test_global_search_can_fix_symmetric_elements_at_cap(self) -> None:
         result = solve_sat_cegar(
             universe_size=2,
