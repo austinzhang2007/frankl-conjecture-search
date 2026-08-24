@@ -53,11 +53,17 @@ remaining cap-specific metrics guide ties.  Best-state retention always uses
 this integer tuple; Metropolis acceptance may use a bounded floating-point
 surrogate and is never evidence of optimality.
 
-To control cost, each sampled deletion pair first retains at most
-`4*neighbor_limit` proposals using the same tuple with `G` omitted.  Greedy
-cover is computed only for that provisional pool, which is then reduced to
-`neighbor_limit`.  Sampling still concerns deletion pairs only; completions
-of the chosen pair remain exhaustive.
+To control cost, each sampled deletion pair exhaustively enumerates its legal
+two-insertion completions, computes `L` for all of them, and performs one
+coarse sort by
+
+`(max(0,L-cap), L, target character gap, character pressure, -eligible)`.
+
+Only the first `4*neighbor_limit` proposals then receive the more expensive
+target-conflict metrics and greedy cover `G`; the full integer objective
+reduces that pool to `neighbor_limit`.  Sampling still concerns deletion
+pairs only, so the optimization defers expensive scoring without dropping a
+completion before the proved lower bound and cheap metrics have been checked.
 
 ## Interfaces and artifacts
 

@@ -2,12 +2,13 @@
 
 本目录搜索有限集合族 \(\mathcal F\subseteq 2^{[m]}\)，使其对并封闭，且每个元素都严格少于一半的成员集合出现。任何通过两套验证器的此类族都是 Frankl 猜想的有限反例；求解器超时、启发式低分或缺少闭包的候选都不是反例。
 
-## 截至 2026-08-24 的文献边界
+## 截至 2026-08-25 的文献边界
 
 猜想仍被近期研究作为开放问题处理。2025 年 Bouchard 研究最小反例的必要条件；2025 年 12 月发表、编入 2026 年卷的 Colbert 论文仍只证明若干特殊类，而不是一般情形：
 
 - [Bouchard, *On the lattice formulation of the union-closed sets conjecture* (2025)](https://arxiv.org/abs/2503.00277)
 - [Colbert, *Chain Conditions and Optimal Elements in Generalized Union-Closed Families of Sets* (2025/2026)](https://doi.org/10.1007/s11083-025-09717-w)
+- [van der Hout–Roos, *Some results and conjectures related to Frankl’s union closed conjecture* (2026)](https://doi.org/10.23952/jano.8.2026.1.02) 的期刊摘要明确称一般猜想仍未解决。
 - [DeFranco, *On Boolean polynomials and the Union-Closed Conjecture* (2026)](https://arxiv.org/abs/2606.26191) 给出固定参数的等价多项式判据，不给一般证明或反例。
 - [Bouchard, *Supersaturation in union-closed families of sets* (2026)](https://arxiv.org/abs/2607.26425) 研究链数极值，不给一般证明或反例。
 
@@ -23,7 +24,7 @@
 m=13,\qquad n=53,\qquad f_i\le26.
 \]
 
-项目仍保留 \(13/51\) 作为历史边界的审计基线。后续资料只引用 50 而遗漏 Hore，不构成对 2018 定理的勘误；截至核对日未找到已发表的撤回或修正。按 arXiv 原始记录和最新提交检索，2026 年 8 月 1–24 日没有出现改变开放状态或有限边界的新原始论文。
+项目仍保留 \(13/51\) 作为历史边界的审计基线。后续资料只引用 50 而遗漏 Hore，不构成对 2018 定理的勘误；截至核对日未找到已发表的撤回或修正。按 arXiv 原始记录和最新提交检索，2026 年 8 月 1–25 日没有出现改变开放状态或有限边界的新原始论文。
 
 ## 目标与 bitset 约定
 
@@ -229,6 +230,13 @@ separating 和无 1/2 元非空成员。beam 允许跨越暂时变差的平台�
 未分离行对数、屏障平方压力、字符压力、负低频字符数”词典序排序。
 该屏障避免用少量极高频、极难修复的冲突换取表面较小的未分离对数。
 
+`sampled-embedding-anneal` 进一步直接优化 13 个互异主字符分离嵌入的
+频率阈值。若正频率的第 13 小值为 `q_13`，每对成员的最低分离字符频率
+的最大值为 `s`，则任何 13 列分离嵌入的 cap 必有
+`L=max(q_13,s)`；这是字符数和逐对分离两个必要条件的直接推论。确定性
+贪心 set cover 列数 `G` 只作精确最少列数的上界，最终仍用 MILP 和两套
+bitset 验证器核对。原 `sampled-character-anneal` 保持独立且种子行为不变。
+
 ## 当前结果
 
 - `proofs/small/`：\(m=1,\ldots,6\) × 空集有/无共 12 个分支，DRAT 与 LRAT 均已独立验证。这是有限范围计算证明，不是整个猜想的证明。
@@ -301,10 +309,18 @@ separating 和无 1/2 元非空成员。beam 允许跨越暂时变差的平台�
   未分离行，精确 13 列嵌入分别至少要到 cap40/cap41；它们是启发式
   踏脚石，不是反例。完整参数、哈希和受限五交换结果见
   [Round 9 摘要](results/round9_summary.md)。
-- Round 9 又把全局 CEGAR 缓存从 473,805 扩到 476,219 条不同的有效
-  闭包三元组；两空集分支新增单轮都为 `round_limit`，没有闭合候选
-  或 UNSAT。新缓存 SHA-256 与独立格式审计见 Round 9 摘要；缓存本身
-  仍不是证明证书。
+- Round 10 的精确谱审计显示，单纯增加 cap26 主字符会把真实 13 列嵌入
+  阈值从 cap37 恶化到 cap40/cap41。新嵌入阈值目标确认 empty1/empty0
+  的精确阈值仍为 cap33/cap34，并分别验证了 10/12 列覆盖；HiGHS 报告
+  最少为 10/12，但没有独立下界证书，故列数改进只称 solver-reported。
+  两个重嵌入族仍为 `Delta=13/15`，不是反例；固定中心阴性扫描也不是
+  全局证明。完整参数与哈希见
+  [Round 10 摘要](results/round10_summary.md)。
+- Round 10 又把全局 CEGAR 缓存从 476,219 扩到 478,530 条不同的有效
+  闭包三元组；两空集分支新增单轮都为 `round_limit`，没有闭合候选、
+  UNSAT 或 proof trace。缓存逐行审计 0 错误，SHA-256 为
+  `9069d8681331937f854bcdd1f33d0db92aa955678cd6d0a691a6547e498ba8d2`；
+  有效 cut 缓存本身仍不是证明证书。
 
 没有找到反例，也没有得到 \(13/51\) 或 \(13/53\) 的无解证书。
 

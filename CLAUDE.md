@@ -13,24 +13,24 @@
 ## 怎么跑
 
 ```bash
-make test              # 全量回归（126 个测试）
+make test              # 全量回归（131 个测试）
 make verify-best       # 验证当前最优候选
 # 其余 target 见 Makefile（事实上的操作手册）；注意依赖 PYTHONPATH=.vendor
 ```
 
-## 现状（2026-08-24 盘点）
+## 现状（2026-08-25 盘点）
 
-- `research_log.md` 已记录到 Round 9。全局 CEGAR 缓存有 476,219 条
+- `research_log.md` 已记录到 Round 10。全局 CEGAR 缓存有 478,530 条
   唯一有效 cuts，SHA-256 为
-  `56955e3c0f6db5cdc135adafcb07df0ddac4c1cc9a2d38f7161288d9e344bd7d`；
+  `9069d8681331937f854bcdd1f33d0db92aa955678cd6d0a691a6547e498ba8d2`；
   它不是 UNSAT 证书。
 - 当前合法 13 位族的最小启发式值仍是非 separating 克隆校准族
   \(\Delta=5\)。最小底集安全搜索的结构合格纪录仍是
   empty1 \(\Delta=13,P=376\)、empty0 \(\Delta=15,P=551\)。
-- Round 9 新增完整与采样 character anneal。cap26 采样搜索首次从零
-  合格主字符平台达到 4/3 个，但精确 13 列嵌入仍至少需要 cap40/41；
-  这是启发式进展，不是反例。固定中心、固定见证的五交换分支已完整
-  枚举，但没有独立 proof checker，不能外推为全局无解。
+- Round 10 新增有证明下界 `L` 和贪心覆盖上界 `G` 的
+  `sampled-embedding-anneal`。empty1/empty0 在精确阈值 cap33/cap34
+  分别验证了 10/12 列覆盖；HiGHS 报告最少为 10/12，但没有独立下界
+  证书，故只算 solver-reported 结构进展。`Delta=13/15` 均未改善。
 - 项目现已初始化 git，`results/`、`proofs/`、`.vendor/` 和
   `tools/drat-trim/` 的大产物由 `.gitignore` 排除；小型 Markdown
   实验摘要可以入库。当前工作分支使用 `codex/` 前缀。

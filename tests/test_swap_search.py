@@ -4,12 +4,16 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from heuristic_search import evaluate_family
+import swap_search
 from swap_search import (
     _pair_completion_is_closed,
     _element_pair_distinction_counts,
     _principal_character_conflict_metrics,
+    _principal_embedding_lower_bound,
+    _greedy_principal_cover_indices,
     _principal_ideal_sizes,
     _two_swap_character_frequencies,
     _two_swap_evaluation_summary,
@@ -249,6 +253,84 @@ class ClosurePreservingSwapTests(unittest.TestCase):
                     sum(excess * excess for excess in excesses),
                 ),
             )
+
+    def test_principal_embedding_lower_bound_matches_brute_force(
+        self,
+    ) -> None:
+        family = (0, 15, 23, 28, 29, 31)
+        frequencies = tuple(
+            len(family)
+            - sum((member | witness) == witness for member in family)
+            for witness in family
+        )
+        target = 5
+        positive = sorted(value for value in frequencies if value > 0)
+        count_threshold = positive[target - 1]
+        separator_threshold = max(
+            min(
+                frequency
+                for witness, frequency in zip(family, frequencies)
+                if (
+                    (family[left] | witness != witness)
+                    != (family[right] | witness != witness)
+                )
+            )
+            for left in range(len(family))
+            for right in range(left + 1, len(family))
+        )
+        self.assertEqual(
+            _principal_embedding_lower_bound(
+                family,
+                frequencies,
+                target,
+            ),
+            max(count_threshold, separator_threshold),
+        )
+
+    def test_greedy_principal_cover_is_deterministic_and_separating(
+        self,
+    ) -> None:
+        family = (0, 15, 23, 28, 29, 31)
+        frequencies = tuple(
+            len(family)
+            - sum((member | witness) == witness for member in family)
+            for witness in family
+        )
+        lower_bound = _principal_embedding_lower_bound(
+            family,
+            frequencies,
+            target_characters=5,
+        )
+        first = _greedy_principal_cover_indices(
+            family,
+            frequencies,
+            lower_bound,
+        )
+        second = _greedy_principal_cover_indices(
+            family,
+            frequencies,
+            lower_bound,
+        )
+        self.assertEqual(first, second)
+        self.assertEqual(len(first), len(set(first)))
+        self.assertTrue(
+            all(
+                0 < frequencies[index] <= lower_bound
+                for index in first
+            )
+        )
+        self.assertEqual(
+            len(
+                {
+                    tuple(
+                        (member | family[index]) != family[index]
+                        for index in first
+                    )
+                    for member in family
+                }
+            ),
+            len(family),
+        )
 
     def test_best_two_swap_neighbors_matches_brute_force(self) -> None:
         family = (0, 15, 23, 28, 29, 31)
@@ -688,6 +770,98 @@ class ClosurePreservingSwapTests(unittest.TestCase):
         self.assertGreater(first.attempted_moves, 0)
         self.assertLessEqual(first.accepted_moves, first.attempted_moves)
 
+    def test_sampled_embedding_anneal_is_reproducible_and_safe(
+        self,
+    ) -> None:
+        arguments = {
+            "initial_family": (0, 15, 23, 28, 29, 31),
+            "universe_size": 5,
+            "target_size": 6,
+            "include_empty": True,
+            "frequency_cap": 3,
+            "target_characters": 5,
+            "seed": 37,
+            "iterations": 5,
+            "neighbor_limit": 4,
+            "pair_attempt_limit": 8,
+            "minimum_weight": 1,
+            "initial_temperature": 1.0,
+            "final_temperature": 0.01,
+            "embedding_first": True,
+        }
+        first = sampled_character_two_swap_anneal(**arguments)
+        second = sampled_character_two_swap_anneal(**arguments)
+        self.assertEqual(first.family, second.family)
+        self.assertEqual(first.attempted_moves, second.attempted_moves)
+        self.assertEqual(first.accepted_moves, second.accepted_moves)
+        self.assertEqual(
+            first.embedding_cap_lower_bound,
+            second.embedding_cap_lower_bound,
+        )
+        self.assertEqual(
+            first.greedy_cover_columns,
+            second.greedy_cover_columns,
+        )
+        self.assertIsNotNone(first.embedding_cap_lower_bound)
+        self.assertIsNotNone(first.greedy_cover_columns)
+        self.assertEqual(len(first.family), 6)
+        self.assertEqual(len(set(first.family)), 6)
+        self.assertTrue(is_union_closed(first.family))
+        self.assertIn(0, first.family)
+        self.assertIn(31, first.family)
+        evaluation = evaluate_family(first.family, 5, 6)
+        self.assertEqual(evaluation.nonseparating, 0)
+        self.assertEqual(evaluation.unused_elements, 0)
+        self.assertEqual(evaluation.small_members, 0)
+
+    def test_sampled_embedding_anneal_defers_target_conflict_scans(
+        self,
+    ) -> None:
+        real_conflict_metrics = (
+            swap_search._principal_character_conflict_metrics
+        )
+        arguments = {
+            "initial_family": (0, 15, 23, 28, 29, 31),
+            "universe_size": 5,
+            "target_size": 6,
+            "include_empty": True,
+            "frequency_cap": 3,
+            "target_characters": 5,
+            "seed": 41,
+            "iterations": 1,
+            "neighbor_limit": 1,
+            "pair_attempt_limit": 8,
+            "minimum_weight": 1,
+            "initial_temperature": 1.0,
+            "final_temperature": 0.01,
+        }
+
+        def count_calls(embedding_first: bool) -> int:
+            calls = 0
+
+            def counted(*args: object, **kwargs: object) -> object:
+                nonlocal calls
+                calls += 1
+                return real_conflict_metrics(*args, **kwargs)
+
+            with patch.object(
+                swap_search,
+                "_principal_character_conflict_metrics",
+                side_effect=counted,
+            ):
+                sampled_character_two_swap_anneal(
+                    **arguments,
+                    embedding_first=embedding_first,
+                )
+            return calls
+
+        historical_calls = count_calls(False)
+        embedding_calls = count_calls(True)
+        self.assertLessEqual(
+            embedding_calls,
+            historical_calls + 4 * arguments["neighbor_limit"] + 1,
+        )
+
     def test_sampled_character_anneal_preserves_empty0_with_weight_zero(
         self,
     ) -> None:
@@ -965,6 +1139,66 @@ class ClosurePreservingSwapTests(unittest.TestCase):
             self.assertEqual(details["seed"], 31)
             self.assertIn("separator_barrier_excess", details)
             self.assertIn("separator_pressure", details)
+
+    def test_sampled_embedding_anneal_cli_writes_metrics(self) -> None:
+        family = (0, 15, 23, 28, 29, 31)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source.txt"
+            source.write_text(
+                "\n".join(f"{member:05b}" for member in family) + "\n",
+                encoding="utf-8",
+            )
+            completed = subprocess.run(
+                [
+                    sys.executable,
+                    "swap_search.py",
+                    str(source),
+                    "--target-size",
+                    "6",
+                    "--include-empty",
+                    "--search-mode",
+                    "sampled-embedding-anneal",
+                    "--principal-character-cap",
+                    "3",
+                    "--principal-character-target",
+                    "5",
+                    "--iterations",
+                    "2",
+                    "--neighbor-limit",
+                    "3",
+                    "--pair-attempt-limit",
+                    "8",
+                    "--minimum-weight",
+                    "1",
+                    "--seeds",
+                    "37",
+                    "--output-directory",
+                    str(root),
+                ],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            certificates = tuple(
+                root.glob("sampled_embedding_anneal_*.txt")
+            )
+            metadata = tuple(
+                root.glob("sampled_embedding_anneal_*.json")
+            )
+            self.assertEqual(len(certificates), 1)
+            self.assertEqual(len(metadata), 1)
+            details = json.loads(metadata[0].read_text(encoding="utf-8"))
+            self.assertEqual(
+                details["search_mode"],
+                "sampled-embedding-anneal",
+            )
+            self.assertIsInstance(
+                details["embedding_cap_lower_bound"],
+                int,
+            )
+            self.assertIsInstance(details["greedy_cover_columns"], int)
 
     def test_swap_anneal_preserves_all_hard_invariants(self) -> None:
         initial = (0, 0b0111, 0b1011, 0b1101, 0b1110, 0b1111)

@@ -4,7 +4,7 @@
 
 **Goal:** Add a seeded sampled two-swap mode that minimizes a proved lower bound on the maximum frequency of any 13-character separating embedding, then run it from the best cap33 empty1 boundary state.
 
-**Architecture:** Extend the existing sampled character annealer behind an opt-in `embedding_first` flag so historical behavior is unchanged.  Compute the count/separation lower bound for every proposal, compute deterministic greedy pair covers only for a four-times-neighbor provisional pool, and expose the new mode through separate CLI stems and JSON metadata.
+**Architecture:** Extend the existing sampled character annealer behind an opt-in `embedding_first` flag so historical behavior is unchanged.  Compute the count/separation lower bound for every proposal, use one cheap coarse sort, compute target-conflict metrics and deterministic greedy pair covers only for a four-times-neighbor provisional pool, and expose the new mode through separate CLI stems and JSON metadata.
 
 **Tech Stack:** Python 3.13, integer bitsets, standard-library `random`/`math`/`json`, `unittest`; SciPy MILP only for post-search exact embedding verification.
 
@@ -28,7 +28,7 @@
 - Consumes: `_principal_character_conflict_metrics` and character frequencies aligned with the sorted family.
 - Produces: `_principal_embedding_lower_bound(family, character_frequencies, target_characters) -> int` and `_greedy_principal_cover_indices(family, character_frequencies, frequency_cap) -> tuple[int, ...]`.
 
-- [ ] **Step 1: Write the failing lower-bound test**
+- [x] **Step 1: Write the failing lower-bound test**
 
 Import both new helpers.  Add a test that independently enumerates every principal separator on the six-member fixture and checks `L=max(q_k,s)`:
 
@@ -59,7 +59,7 @@ def test_principal_embedding_lower_bound_matches_brute_force(self) -> None:
     )
 ```
 
-- [ ] **Step 2: Write the failing greedy-cover test**
+- [x] **Step 2: Write the failing greedy-cover test**
 
 At the computed lower bound, call `_greedy_principal_cover_indices`; assert indices are deterministic, distinct, frequency-eligible, and their principal signatures distinguish every row:
 
@@ -78,7 +78,7 @@ self.assertEqual(
 )
 ```
 
-- [ ] **Step 3: Run the two focused tests and observe import failures**
+- [x] **Step 3: Run the two focused tests and observe import failures**
 
 Run:
 
@@ -90,7 +90,7 @@ PYTHONPATH=.vendor python3.13 -m unittest \
 
 Expected: FAIL because the helpers do not exist.
 
-- [ ] **Step 4: Implement the lower bound**
+- [x] **Step 4: Implement the lower bound**
 
 Validate alignment and the positive-character count.  Let `q` be the kth
 positive frequency and reuse the conflict barrier at cap `q`:
@@ -117,7 +117,7 @@ def _principal_embedding_lower_bound(
     return count_threshold + barrier_excess
 ```
 
-- [ ] **Step 5: Implement deterministic greedy coverage**
+- [x] **Step 5: Implement deterministic greedy coverage**
 
 Build the universe of unordered row pairs as a Python integer bitset.  Build
 one cover bitset for each eligible character, repeatedly select the index
@@ -169,7 +169,7 @@ def _greedy_principal_cover_indices(
     return tuple(selected)
 ```
 
-- [ ] **Step 6: Run focused and full swap-search tests**
+- [x] **Step 6: Run focused and full swap-search tests**
 
 Run the focused command from Step 3, then:
 
@@ -189,7 +189,7 @@ Expected: both focused tests and all swap-search tests PASS.
 - Consumes: the two Task 1 helpers and existing barrier-aware proposal metrics.
 - Produces: optional `embedding_cap_lower_bound` and `greedy_cover_columns` result fields plus `sampled_character_two_swap_anneal(..., embedding_first=False)`.
 
-- [ ] **Step 1: Write a failing reproducibility and invariant test**
+- [x] **Step 1: Write a failing reproducibility and invariant test**
 
 Call the sampled annealer twice on `(0,15,23,28,29,31)` with the existing
 small parameters and `embedding_first=True`.  Assert identical family,
@@ -197,7 +197,7 @@ counters, `embedding_cap_lower_bound`, and `greedy_cover_columns`; assert both
 new fields are non-null and the returned family satisfies every existing hard
 invariant.
 
-- [ ] **Step 2: Run the focused test and observe the unexpected keyword failure**
+- [x] **Step 2: Run the focused test and observe the unexpected keyword failure**
 
 Run:
 
@@ -208,7 +208,7 @@ PYTHONPATH=.vendor python3.13 -m unittest \
 
 Expected: FAIL because `embedding_first` is not accepted.
 
-- [ ] **Step 3: Add fields and exact ranking helpers**
+- [x] **Step 3: Add fields and exact ranking helpers**
 
 Add the two optional integer fields to `TwoSwapNeighbor` and
 `CharacterAnnealResult`.  Add `_embedding_objective_key` with components
@@ -242,16 +242,16 @@ def _embedding_objective_key(
     )
 ```
 
-- [ ] **Step 4: Extend the sampled proposal pipeline without changing the default**
+- [x] **Step 4: Extend the sampled proposal pipeline without changing the default**
 
 When `embedding_first=False`, execute the current code path byte-for-byte in
 the same RNG order.  When true:
 
 1. compute `L` for each valid proposal;
-2. provisionally retain at most `4*neighbor_limit` by the integer objective
-   with greedy cover omitted;
-3. after the chosen deletion pair is exhausted, compute greedy indices for
-   each provisional proposal at its `L`;
+2. provisionally retain at most `4*neighbor_limit` by
+   `(max(0,L-cap), L, target gap, character pressure, -eligible)`;
+3. after the chosen deletion pair is exhausted, compute target-conflict
+   metrics and greedy indices for each provisional proposal at its `L`;
 4. retain `neighbor_limit` by the full integer tuple;
 5. use the embedding energy for Metropolis acceptance and the full integer
    tuple for best-state retention.
@@ -259,7 +259,7 @@ the same RNG order.  When true:
 Compute current-state `L` and `G` before the loop and after every accepted
 proposal.  Populate the optional result fields only in embedding-first mode.
 
-- [ ] **Step 5: Run the focused test, historical reproducibility test, and full swap tests**
+- [x] **Step 5: Run the focused test, historical reproducibility test, and full swap tests**
 
 Run:
 
@@ -283,14 +283,14 @@ Expected: PASS, including unchanged historical-mode behavior.
 - Produces: `--search-mode sampled-embedding-anneal` and
   `sampled_embedding_anneal_*.txt/.json`.
 
-- [ ] **Step 1: Write a failing CLI artifact test**
+- [x] **Step 1: Write a failing CLI artifact test**
 
 Run the five-bit fixture through the new mode for two iterations.  Assert one
 certificate and one JSON file, with `search_mode` equal to
 `sampled-embedding-anneal` and integer keys `embedding_cap_lower_bound` and
 `greedy_cover_columns` present.
 
-- [ ] **Step 2: Run the test and observe argparse rejection**
+- [x] **Step 2: Run the test and observe argparse rejection**
 
 Run:
 
@@ -301,14 +301,14 @@ PYTHONPATH=.vendor python3.13 -m unittest \
 
 Expected: FAIL because the parser does not allow the mode.
 
-- [ ] **Step 3: Add the CLI branch**
+- [x] **Step 3: Add the CLI branch**
 
 Accept the new mode in `--search-mode`.  Reuse all sampled-character
 arguments, pass `embedding_first=True`, use a distinct filename stem
 containing `_lowerbound{L}_greedy{G}`, and record every old and new metric in
 JSON.  Print one concise completion line per seed.
 
-- [ ] **Step 4: Run CLI, swap-search, and full repository tests**
+- [x] **Step 4: Run CLI, swap-search, and full repository tests**
 
 Run:
 
@@ -335,20 +335,20 @@ Expected: all tests PASS, compilation succeeds, and the diff check is clean.
 - Consumes: the new CLI and the seed-2026082403 cap33/12-column boundary state.
 - Produces: reproducible Round 10 evidence and, if found, a dual-verified 13-bit candidate.
 
-- [ ] **Step 1: Run four 500-step empty1 seeds**
+- [x] **Step 1: Run four 500-step empty1 seeds**
 
 Use source
 `results/round10_sampled_cap32_empty1_from_record_batch1/*seed2026082403.txt`,
 cap32, target 13, `neighbor_limit=30`, `pair_attempt_limit=64`, temperatures
 0.35 to 0.00005, and seeds `2026082411` through `2026082414`.
 
-- [ ] **Step 2: Exactly inspect every strict proxy improvement**
+- [x] **Step 2: Exactly inspect every strict proxy improvement**
 
 For each output with lower `L` or equal `L` and lower `G`, run
 `character_search.py` at caps 26 through the reported `L`.  Record exact
 minimum columns and never infer feasibility from greedy coverage alone.
 
-- [ ] **Step 3: Independently verify any exact 13-column embedding**
+- [x] **Step 3: Independently verify any exact 13-column embedding**
 
 If `character_search.py` writes a 13-bit family, run both:
 
@@ -360,13 +360,13 @@ python3.13 independent_verifier.py CANDIDATE --expected-size 53 --max-frequency 
 Compute `Delta=2*max_frequency-53`.  Only `Delta<0` at cap26 is a Frankl
 counterexample.
 
-- [ ] **Step 4: Run an empty0 diagnostic batch if empty1 has no cap32 hit**
+- [x] **Step 4: Run an empty0 diagnostic batch if empty1 has no cap32 hit**
 
 Use the best empty0 structural source at cap34, target cap33, two 300-step
 seeds, and the same sampling/temperature settings.  This covers both empty
 branches heuristically without merging their states.
 
-- [ ] **Step 5: Log exact evidence classes and verify the repository**
+- [x] **Step 5: Log exact evidence classes and verify the repository**
 
 Record every seed, source hash, parameters, elapsed time, `L`, `G`, exact
 embedding threshold, verifier result, and failure branch.  Label sampled

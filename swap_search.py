@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import argparse
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import json
 import math
 from pathlib import Path
@@ -47,6 +47,8 @@ class TwoSwapNeighbor:
     uncovered_character_pairs: int | None = None
     separator_barrier_excess: int | None = None
     separator_pressure: int | None = None
+    embedding_cap_lower_bound: int | None = None
+    greedy_cover_columns: int | None = None
 
 
 @dataclass(frozen=True)
@@ -102,6 +104,8 @@ class CharacterAnnealResult:
     elapsed_seconds: float
     separator_barrier_excess: int | None = None
     separator_pressure: int | None = None
+    embedding_cap_lower_bound: int | None = None
+    greedy_cover_columns: int | None = None
 
 
 def is_union_closed(family: Iterable[int]) -> bool:
@@ -459,6 +463,77 @@ def _barrier_character_objective_energy(
     return energy
 
 
+def _embedding_provisional_objective_key(
+    lower_bound: int,
+    eligible: int,
+    character_pressure: int,
+    frequency_cap: int,
+    target_characters: int,
+) -> tuple[int, int, int, int, int]:
+    return (
+        max(0, lower_bound - frequency_cap),
+        lower_bound,
+        max(0, target_characters - eligible),
+        character_pressure,
+        -eligible,
+    )
+
+
+def _embedding_objective_key(
+    lower_bound: int,
+    greedy_columns: int,
+    eligible: int,
+    uncovered: int,
+    barrier_excess: int,
+    separator_pressure: int,
+    character_pressure: int,
+    frequency_cap: int,
+    target_characters: int,
+) -> tuple[int, int, int, int, int, int, int, int, int, int]:
+    return (
+        max(0, lower_bound - frequency_cap),
+        max(0, greedy_columns - target_characters),
+        lower_bound,
+        greedy_columns,
+        max(0, target_characters - eligible),
+        barrier_excess,
+        uncovered,
+        separator_pressure,
+        character_pressure,
+        -eligible,
+    )
+
+
+def _embedding_objective_energy(
+    lower_bound: int,
+    greedy_columns: int,
+    eligible: int,
+    uncovered: int,
+    barrier_excess: int,
+    separator_pressure: int,
+    character_pressure: int,
+    frequency_cap: int,
+    target_characters: int,
+    target_size: int,
+) -> float:
+    """Return a bounded Metropolis surrogate, not an exact ranking key."""
+    base = float(target_size + 2)
+    pair_bound = target_size * (target_size - 1) // 2
+    separator_bound = max(1, pair_bound * target_size * target_size)
+    character_bound = max(1, target_characters * target_size * target_size)
+    energy = float(max(0, lower_bound - frequency_cap))
+    energy += max(0, greedy_columns - target_characters) / base
+    energy += lower_bound / base**2
+    energy += greedy_columns / base**3
+    energy += max(0, target_characters - eligible) / base**4
+    energy += barrier_excess / base**5
+    energy += (uncovered / max(1, pair_bound)) / base**6
+    energy += (separator_pressure / separator_bound) / base**7
+    energy += (character_pressure / character_bound) / base**8
+    energy += (target_size - min(eligible, target_size)) / base**9
+    return energy
+
+
 def _two_swap_character_frequencies(
     family: Iterable[int],
     ideal_sizes: dict[int, int],
@@ -566,6 +641,85 @@ def _principal_character_conflict_metrics(
                 barrier_excess = max(barrier_excess, excess)
                 separator_pressure += excess * excess
     return uncovered, barrier_excess, separator_pressure
+
+
+def _principal_embedding_lower_bound(
+    family: Iterable[int],
+    character_frequencies: Iterable[int],
+    target_characters: int,
+) -> int:
+    """Lower-bound the cap of a distinct separating character embedding.
+
+    Any target-character embedding needs that many positive characters and
+    a character separating every row pair.  At the target-th smallest
+    positive frequency, the existing conflict barrier is exactly the extra
+    frequency needed to meet the latter condition.
+    """
+    members = tuple(sorted(family))
+    frequencies = tuple(character_frequencies)
+    if len(members) != len(frequencies):
+        raise ValueError("character frequencies must align with the family")
+    if target_characters <= 0:
+        raise ValueError("target character count must be positive")
+    positive = sorted(value for value in frequencies if value > 0)
+    if len(positive) < target_characters:
+        return len(members) + 1
+    count_threshold = positive[target_characters - 1]
+    _, barrier_excess, _ = _principal_character_conflict_metrics(
+        members,
+        frequencies,
+        count_threshold,
+    )
+    return count_threshold + barrier_excess
+
+
+def _greedy_principal_cover_indices(
+    family: Iterable[int],
+    character_frequencies: Iterable[int],
+    frequency_cap: int,
+) -> tuple[int, ...]:
+    """Greedily cover every unordered row pair with eligible characters."""
+    members = tuple(sorted(family))
+    frequencies = tuple(character_frequencies)
+    if len(members) != len(frequencies):
+        raise ValueError("character frequencies must align with the family")
+    eligible = tuple(
+        index
+        for index, value in enumerate(frequencies)
+        if 0 < value <= frequency_cap
+    )
+    pair_count = len(members) * (len(members) - 1) // 2
+    full_cover = (1 << pair_count) - 1
+    covers: dict[int, int] = {}
+    for index in eligible:
+        witness = members[index]
+        cover = 0
+        pair = 0
+        for left in range(len(members)):
+            left_value = members[left] | witness != witness
+            for right in range(left + 1, len(members)):
+                if left_value != (members[right] | witness != witness):
+                    cover |= 1 << pair
+                pair += 1
+        covers[index] = cover
+
+    uncovered = full_cover
+    selected: list[int] = []
+    remaining = set(eligible)
+    while uncovered:
+        best_index = None
+        best_gain = 0
+        for index in sorted(remaining):
+            gain = (covers[index] & uncovered).bit_count()
+            if gain > best_gain:
+                best_index = index
+                best_gain = gain
+        if best_index is None:
+            raise ValueError("frequency cap cannot separate all rows")
+        selected.append(best_index)
+        remaining.remove(best_index)
+        uncovered &= ~covers[best_index]
+    return tuple(selected)
 
 
 def _two_swap_evaluation_summary(
@@ -1329,6 +1483,7 @@ def sampled_character_two_swap_anneal(
     minimum_weight: int = 1,
     initial_temperature: float = 1.0,
     final_temperature: float = 0.001,
+    embedding_first: bool = False,
 ) -> CharacterAnnealResult:
     """Anneal after sampling one pair-removable deletion per iteration.
 
@@ -1385,12 +1540,29 @@ def sampled_character_two_swap_anneal(
     )
     if conflict_uncovered != uncovered:
         raise AssertionError("inconsistent uncovered-pair metrics")
+    embedding_lower_bound = None
+    greedy_cover_columns = None
+    if embedding_first:
+        embedding_lower_bound = _principal_embedding_lower_bound(
+            family,
+            initial_character_frequencies,
+            target_characters,
+        )
+        greedy_cover_columns = len(
+            _greedy_principal_cover_indices(
+                family,
+                initial_character_frequencies,
+                embedding_lower_bound,
+            )
+        )
     best_family = family
     best_eligible = eligible
     best_uncovered = uncovered
     best_pressure = pressure
     best_barrier_excess = barrier_excess
     best_separator_pressure = separator_pressure
+    best_embedding_lower_bound = embedding_lower_bound
+    best_greedy_cover_columns = greedy_cover_columns
     rng = random.Random(seed)
     attempted = 0
     accepted = 0
@@ -1471,15 +1643,28 @@ def sampled_character_two_swap_anneal(
                 proposed_pressure += max(
                     0, target_characters - len(positive_frequencies)
                 ) * (frequency_cap + 1) ** 2
-                (
-                    proposed_uncovered,
-                    proposed_barrier_excess,
-                    proposed_separator_pressure,
-                ) = _principal_character_conflict_metrics(
-                    proposal,
-                    character_frequencies,
-                    frequency_cap,
-                )
+                if embedding_first:
+                    proposed_embedding_lower_bound = (
+                        _principal_embedding_lower_bound(
+                            proposal,
+                            character_frequencies,
+                            target_characters,
+                        )
+                    )
+                    proposed_uncovered = None
+                    proposed_barrier_excess = None
+                    proposed_separator_pressure = None
+                else:
+                    (
+                        proposed_uncovered,
+                        proposed_barrier_excess,
+                        proposed_separator_pressure,
+                    ) = _principal_character_conflict_metrics(
+                        proposal,
+                        character_frequencies,
+                        frequency_cap,
+                    )
+                    proposed_embedding_lower_bound = None
                 neighbors.append(
                     TwoSwapNeighbor(
                         removed_pair,
@@ -1491,16 +1676,41 @@ def sampled_character_two_swap_anneal(
                         proposed_uncovered,
                         proposed_barrier_excess,
                         proposed_separator_pressure,
+                        proposed_embedding_lower_bound,
                     )
                 )
+                if not embedding_first:
+                    neighbors.sort(
+                        key=lambda neighbor: (
+                            _barrier_character_objective_key(
+                                int(neighbor.eligible_characters or 0),
+                                int(
+                                    neighbor.uncovered_character_pairs
+                                    or 0
+                                ),
+                                int(
+                                    neighbor.separator_barrier_excess
+                                    or 0
+                                ),
+                                int(neighbor.separator_pressure or 0),
+                                int(neighbor.character_pressure or 0),
+                                target_characters,
+                            ),
+                            neighbor.evaluation.delta,
+                            neighbor.evaluation.frequency_pressure,
+                            neighbor.family,
+                        )
+                    )
+                    if len(neighbors) > neighbor_limit:
+                        neighbors.pop()
+            if neighbors and embedding_first:
                 neighbors.sort(
                     key=lambda neighbor: (
-                        _barrier_character_objective_key(
+                        _embedding_provisional_objective_key(
+                            int(neighbor.embedding_cap_lower_bound or 0),
                             int(neighbor.eligible_characters or 0),
-                            int(neighbor.uncovered_character_pairs or 0),
-                            int(neighbor.separator_barrier_excess or 0),
-                            int(neighbor.separator_pressure or 0),
                             int(neighbor.character_pressure or 0),
+                            frequency_cap,
                             target_characters,
                         ),
                         neighbor.evaluation.delta,
@@ -1508,8 +1718,68 @@ def sampled_character_two_swap_anneal(
                         neighbor.family,
                     )
                 )
-                if len(neighbors) > neighbor_limit:
-                    neighbors.pop()
+                neighbors = neighbors[: 4 * neighbor_limit]
+                covered_neighbors = []
+                for provisional in neighbors:
+                    assert (
+                        provisional.embedding_cap_lower_bound is not None
+                    )
+                    proposal_ideal_sizes = _principal_ideal_sizes(
+                        provisional.family
+                    )
+                    proposal_frequencies = tuple(
+                        len(provisional.family)
+                        - proposal_ideal_sizes[witness]
+                        for witness in provisional.family
+                    )
+                    (
+                        proposed_uncovered,
+                        proposed_barrier_excess,
+                        proposed_separator_pressure,
+                    ) = _principal_character_conflict_metrics(
+                        provisional.family,
+                        proposal_frequencies,
+                        frequency_cap,
+                    )
+                    greedy_columns = len(
+                        _greedy_principal_cover_indices(
+                            provisional.family,
+                            proposal_frequencies,
+                            provisional.embedding_cap_lower_bound,
+                        )
+                    )
+                    covered_neighbors.append(
+                        replace(
+                            provisional,
+                            uncovered_character_pairs=(
+                                proposed_uncovered
+                            ),
+                            separator_barrier_excess=(
+                                proposed_barrier_excess
+                            ),
+                            separator_pressure=proposed_separator_pressure,
+                            greedy_cover_columns=greedy_columns,
+                        )
+                    )
+                covered_neighbors.sort(
+                    key=lambda neighbor: (
+                        _embedding_objective_key(
+                            int(neighbor.embedding_cap_lower_bound or 0),
+                            int(neighbor.greedy_cover_columns or 0),
+                            int(neighbor.eligible_characters or 0),
+                            int(neighbor.uncovered_character_pairs or 0),
+                            int(neighbor.separator_barrier_excess or 0),
+                            int(neighbor.separator_pressure or 0),
+                            int(neighbor.character_pressure or 0),
+                            frequency_cap,
+                            target_characters,
+                        ),
+                        neighbor.evaluation.delta,
+                        neighbor.evaluation.frequency_pressure,
+                        neighbor.family,
+                    )
+                )
+                neighbors = covered_neighbors[:neighbor_limit]
             if neighbors:
                 break
 
@@ -1522,24 +1792,54 @@ def sampled_character_two_swap_anneal(
         assert neighbor.character_pressure is not None
         assert neighbor.separator_barrier_excess is not None
         assert neighbor.separator_pressure is not None
-        current_energy = _barrier_character_objective_energy(
-            eligible,
-            uncovered,
-            barrier_excess,
-            separator_pressure,
-            pressure,
-            target_characters,
-            target_size,
-        )
-        proposed_energy = _barrier_character_objective_energy(
-            neighbor.eligible_characters,
-            neighbor.uncovered_character_pairs,
-            neighbor.separator_barrier_excess,
-            neighbor.separator_pressure,
-            neighbor.character_pressure,
-            target_characters,
-            target_size,
-        )
+        if embedding_first:
+            assert embedding_lower_bound is not None
+            assert greedy_cover_columns is not None
+            assert neighbor.embedding_cap_lower_bound is not None
+            assert neighbor.greedy_cover_columns is not None
+            current_energy = _embedding_objective_energy(
+                embedding_lower_bound,
+                greedy_cover_columns,
+                eligible,
+                uncovered,
+                barrier_excess,
+                separator_pressure,
+                pressure,
+                frequency_cap,
+                target_characters,
+                target_size,
+            )
+            proposed_energy = _embedding_objective_energy(
+                neighbor.embedding_cap_lower_bound,
+                neighbor.greedy_cover_columns,
+                neighbor.eligible_characters,
+                neighbor.uncovered_character_pairs,
+                neighbor.separator_barrier_excess,
+                neighbor.separator_pressure,
+                neighbor.character_pressure,
+                frequency_cap,
+                target_characters,
+                target_size,
+            )
+        else:
+            current_energy = _barrier_character_objective_energy(
+                eligible,
+                uncovered,
+                barrier_excess,
+                separator_pressure,
+                pressure,
+                target_characters,
+                target_size,
+            )
+            proposed_energy = _barrier_character_objective_energy(
+                neighbor.eligible_characters,
+                neighbor.uncovered_character_pairs,
+                neighbor.separator_barrier_excess,
+                neighbor.separator_pressure,
+                neighbor.character_pressure,
+                target_characters,
+                target_size,
+            )
         fraction = step / max(1, iterations - 1)
         temperature = initial_temperature * (
             final_temperature / initial_temperature
@@ -1554,29 +1854,69 @@ def sampled_character_two_swap_anneal(
             barrier_excess = neighbor.separator_barrier_excess
             separator_pressure = neighbor.separator_pressure
             pressure = neighbor.character_pressure
+            embedding_lower_bound = (
+                neighbor.embedding_cap_lower_bound
+                if embedding_first
+                else None
+            )
+            greedy_cover_columns = (
+                neighbor.greedy_cover_columns
+                if embedding_first
+                else None
+            )
             accepted += 1
 
-        if _barrier_character_objective_key(
-            eligible,
-            uncovered,
-            barrier_excess,
-            separator_pressure,
-            pressure,
-            target_characters,
-        ) < _barrier_character_objective_key(
-            best_eligible,
-            best_uncovered,
-            best_barrier_excess,
-            best_separator_pressure,
-            best_pressure,
-            target_characters,
-        ):
+        if embedding_first:
+            assert embedding_lower_bound is not None
+            assert greedy_cover_columns is not None
+            assert best_embedding_lower_bound is not None
+            assert best_greedy_cover_columns is not None
+            improved = _embedding_objective_key(
+                embedding_lower_bound,
+                greedy_cover_columns,
+                eligible,
+                uncovered,
+                barrier_excess,
+                separator_pressure,
+                pressure,
+                frequency_cap,
+                target_characters,
+            ) < _embedding_objective_key(
+                best_embedding_lower_bound,
+                best_greedy_cover_columns,
+                best_eligible,
+                best_uncovered,
+                best_barrier_excess,
+                best_separator_pressure,
+                best_pressure,
+                frequency_cap,
+                target_characters,
+            )
+        else:
+            improved = _barrier_character_objective_key(
+                eligible,
+                uncovered,
+                barrier_excess,
+                separator_pressure,
+                pressure,
+                target_characters,
+            ) < _barrier_character_objective_key(
+                best_eligible,
+                best_uncovered,
+                best_barrier_excess,
+                best_separator_pressure,
+                best_pressure,
+                target_characters,
+            )
+        if improved:
             best_family = family
             best_eligible = eligible
             best_uncovered = uncovered
             best_pressure = pressure
             best_barrier_excess = barrier_excess
             best_separator_pressure = separator_pressure
+            best_embedding_lower_bound = embedding_lower_bound
+            best_greedy_cover_columns = greedy_cover_columns
 
     return CharacterAnnealResult(
         seed,
@@ -1590,6 +1930,8 @@ def sampled_character_two_swap_anneal(
         time.monotonic() - started,
         best_barrier_excess,
         best_separator_pressure,
+        best_embedding_lower_bound,
+        best_greedy_cover_columns,
     )
 
 
@@ -1911,6 +2253,7 @@ def main() -> int:
             "character-beam",
             "character-anneal",
             "sampled-character-anneal",
+            "sampled-embedding-anneal",
         ),
         default="anneal",
     )
@@ -1937,6 +2280,117 @@ def main() -> int:
 
     family, universe_size = _read_bitsets(args.source)
     args.output_directory.mkdir(parents=True, exist_ok=True)
+    if args.search_mode == "sampled-embedding-anneal":
+        if args.principal_character_cap is None:
+            parser.error(
+                "--principal-character-cap is required for "
+                "sampled-embedding-anneal"
+            )
+        if not args.seeds:
+            parser.error(
+                "--seeds is required for sampled-embedding-anneal"
+            )
+        for seed in args.seeds:
+            result = sampled_character_two_swap_anneal(
+                family,
+                universe_size,
+                args.target_size,
+                args.include_empty,
+                args.principal_character_cap,
+                args.principal_character_target,
+                seed,
+                args.iterations,
+                args.neighbor_limit,
+                args.pair_attempt_limit,
+                args.minimum_weight,
+                args.initial_temperature,
+                args.final_temperature,
+                embedding_first=True,
+            )
+            if (
+                result.embedding_cap_lower_bound is None
+                or result.greedy_cover_columns is None
+            ):
+                raise AssertionError("embedding metrics were not populated")
+            stem = (
+                f"sampled_embedding_anneal_m{universe_size}"
+                f"_n{args.target_size}"
+                f"_cap{args.principal_character_cap}"
+                f"_lowerbound{result.embedding_cap_lower_bound}"
+                f"_greedy{result.greedy_cover_columns}"
+                f"_eligible{result.eligible_characters}"
+                f"_uncovered{result.uncovered_character_pairs}"
+                f"_barrier{result.separator_barrier_excess}"
+                f"_empty{int(args.include_empty)}_seed{seed}"
+            )
+            certificate = args.output_directory / f"{stem}.txt"
+            metadata = args.output_directory / f"{stem}.json"
+            certificate.write_text(
+                "\n".join(
+                    f"{member:0{universe_size}b}"
+                    for member in result.family
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            metadata.write_text(
+                json.dumps(
+                    {
+                        "source": str(args.source),
+                        "search_mode": "sampled-embedding-anneal",
+                        "evidence_class": "heuristic",
+                        "seed": seed,
+                        "frequency_cap": args.principal_character_cap,
+                        "target_characters": (
+                            args.principal_character_target
+                        ),
+                        "minimum_weight": args.minimum_weight,
+                        "iterations": result.iterations,
+                        "neighbor_limit": args.neighbor_limit,
+                        "pair_attempt_limit": args.pair_attempt_limit,
+                        "initial_temperature": args.initial_temperature,
+                        "final_temperature": args.final_temperature,
+                        "attempted_moves": result.attempted_moves,
+                        "accepted_moves": result.accepted_moves,
+                        "embedding_cap_lower_bound": (
+                            result.embedding_cap_lower_bound
+                        ),
+                        "greedy_cover_columns": (
+                            result.greedy_cover_columns
+                        ),
+                        "eligible_characters": (
+                            result.eligible_characters
+                        ),
+                        "uncovered_character_pairs": (
+                            result.uncovered_character_pairs
+                        ),
+                        "separator_barrier_excess": (
+                            result.separator_barrier_excess
+                        ),
+                        "separator_pressure": result.separator_pressure,
+                        "character_pressure": result.character_pressure,
+                        "elapsed_seconds": result.elapsed_seconds,
+                    },
+                    indent=2,
+                    sort_keys=True,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            print(
+                f"mode=sampled-embedding-anneal seed={seed} "
+                f"lowerbound={result.embedding_cap_lower_bound} "
+                f"greedy={result.greedy_cover_columns} "
+                f"eligible={result.eligible_characters} "
+                f"uncovered={result.uncovered_character_pairs} "
+                f"barrier={result.separator_barrier_excess} "
+                f"accepted={result.accepted_moves}/"
+                f"{result.attempted_moves} "
+                f"seconds={result.elapsed_seconds:.3f} "
+                f"certificate={certificate}",
+                flush=True,
+            )
+        return 0
     if args.search_mode == "sampled-character-anneal":
         if args.principal_character_cap is None:
             parser.error(
