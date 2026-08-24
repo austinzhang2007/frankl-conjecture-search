@@ -13,5 +13,5 @@ so the search targets a cap32 crossing instead of surplus cover compression.
   cache and re-audit the final cache.
 - [x] Add an independent integer/bitset exhaustive principal-cover verifier and
   certify the Round 10 minimum-column claims without trusting HiGHS status.
-- [ ] Record seeds, timing, hashes, exact checks, verifier results, and strict
+- [x] Record seeds, timing, hashes, exact checks, verifier results, and strict
   evidence classes; obtain independent review and update GitHub.
