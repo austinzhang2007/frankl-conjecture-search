@@ -6,7 +6,7 @@ __pycache__/
 .ruff_cache/
 
 # 实验产物与证书：体积大、可由代码重跑，不入库（本地保留）
-results/
+results/*
 proofs/
 tools/drat-trim/
 

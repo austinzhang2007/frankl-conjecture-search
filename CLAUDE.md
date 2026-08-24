@@ -13,13 +13,24 @@
 ## 怎么跑
 
 ```bash
-make test              # 全量回归（118 个测试）
+make test              # 全量回归（126 个测试）
 make verify-best       # 验证当前最优候选
 # 其余 target 见 Makefile（事实上的操作手册）；注意依赖 PYTHONPATH=.vendor
 ```
 
-## 现状（2026-08-13 盘点）
+## 现状（2026-08-24 盘点）
 
-- 最后活动 2026-08-10（swap_search + two_swap_beam 结果）。`research_log.md`（766 行，按 Round 分节、结论带 SHA-256）结尾停在"字符 beam 未改进压力 290"，**下一步方向未写**【待确认】。
-- 8 月的工作没有对应 `docs/superpowers/plans/` 计划文件（最新两份是 07-30/07-31）。
-- **本项目无 git**（`tools/drat-trim/.git` 是第三方自带）；541 个 results 文件与代码版本无关联。若要 git init 需先写 .gitignore 排除 `results/`（目录共 259MB），另行立项。
+- `research_log.md` 已记录到 Round 9。全局 CEGAR 缓存有 476,219 条
+  唯一有效 cuts，SHA-256 为
+  `56955e3c0f6db5cdc135adafcb07df0ddac4c1cc9a2d38f7161288d9e344bd7d`；
+  它不是 UNSAT 证书。
+- 当前合法 13 位族的最小启发式值仍是非 separating 克隆校准族
+  \(\Delta=5\)。最小底集安全搜索的结构合格纪录仍是
+  empty1 \(\Delta=13,P=376\)、empty0 \(\Delta=15,P=551\)。
+- Round 9 新增完整与采样 character anneal。cap26 采样搜索首次从零
+  合格主字符平台达到 4/3 个，但精确 13 列嵌入仍至少需要 cap40/41；
+  这是启发式进展，不是反例。固定中心、固定见证的五交换分支已完整
+  枚举，但没有独立 proof checker，不能外推为全局无解。
+- 项目现已初始化 git，`results/`、`proofs/`、`.vendor/` 和
+  `tools/drat-trim/` 的大产物由 `.gitignore` 排除；小型 Markdown
+  实验摘要可以入库。当前工作分支使用 `codex/` 前缀。

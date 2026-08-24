@@ -1,4 +1,5 @@
 from pathlib import Path
+import json
 import subprocess
 import sys
 import tempfile
@@ -8,6 +9,7 @@ from heuristic_search import evaluate_family
 from swap_search import (
     _pair_completion_is_closed,
     _element_pair_distinction_counts,
+    _principal_character_conflict_metrics,
     _principal_ideal_sizes,
     _two_swap_character_frequencies,
     _two_swap_evaluation_summary,
@@ -16,10 +18,12 @@ from swap_search import (
     admissible_pair_replacements,
     best_swap_neighbor,
     best_two_swap_neighbors,
+    character_two_swap_anneal,
     character_two_swap_beam_search,
     character_two_swap_descent,
     is_union_closed,
     pair_removable_members,
+    sampled_character_two_swap_anneal,
     removable_members,
     steepest_descent,
     swap_anneal,
@@ -205,6 +209,46 @@ class ClosurePreservingSwapTests(unittest.TestCase):
             replacements,
         )
         self.assertEqual(actual, expected)
+
+    def test_principal_character_conflict_metrics_match_brute_force(
+        self,
+    ) -> None:
+        family = (0, 15, 23, 28, 29, 31)
+        frequencies = tuple(
+            len(family)
+            - sum((member | witness) == witness for member in family)
+            for witness in family
+        )
+        for cap in range(7):
+            minimum_separators = tuple(
+                min(
+                    frequency
+                    for witness, frequency in zip(family, frequencies)
+                    if (
+                        (family[left] | witness != witness)
+                        != (family[right] | witness != witness)
+                    )
+                )
+                for left in range(len(family))
+                for right in range(left + 1, len(family))
+            )
+            excesses = tuple(
+                minimum - cap
+                for minimum in minimum_separators
+                if minimum > cap
+            )
+            self.assertEqual(
+                _principal_character_conflict_metrics(
+                    family,
+                    frequencies,
+                    cap,
+                ),
+                (
+                    len(excesses),
+                    max(excesses, default=0),
+                    sum(excess * excess for excess in excesses),
+                ),
+            )
 
     def test_best_two_swap_neighbors_matches_brute_force(self) -> None:
         family = (0, 15, 23, 28, 29, 31)
@@ -504,6 +548,166 @@ class ClosurePreservingSwapTests(unittest.TestCase):
         self.assertGreaterEqual(result.eligible_characters, 2)
         self.assertTrue(is_union_closed(result.family))
 
+    def test_character_two_swap_anneal_is_reproducible_and_preserves_invariants(
+        self,
+    ) -> None:
+        arguments = {
+            "initial_family": (0, 15, 23, 28, 29, 31),
+            "universe_size": 5,
+            "target_size": 6,
+            "include_empty": True,
+            "frequency_cap": 3,
+            "target_characters": 5,
+            "seed": 29,
+            "iterations": 4,
+            "neighbor_limit": 4,
+            "minimum_weight": 1,
+            "initial_temperature": 1.0,
+            "final_temperature": 0.01,
+        }
+        first = character_two_swap_anneal(**arguments)
+        second = character_two_swap_anneal(**arguments)
+        self.assertEqual(first.family, second.family)
+        self.assertEqual(first.eligible_characters, second.eligible_characters)
+        self.assertEqual(
+            first.uncovered_character_pairs,
+            second.uncovered_character_pairs,
+        )
+        self.assertEqual(first.character_pressure, second.character_pressure)
+        self.assertEqual(first.attempted_moves, second.attempted_moves)
+        self.assertEqual(first.accepted_moves, second.accepted_moves)
+        self.assertEqual(len(first.family), 6)
+        self.assertTrue(is_union_closed(first.family))
+        self.assertIn(0, first.family)
+        self.assertIn(31, first.family)
+        evaluation = evaluate_family(first.family, 5, 6)
+        self.assertEqual(evaluation.nonseparating, 0)
+        self.assertEqual(evaluation.unused_elements, 0)
+        self.assertEqual(evaluation.small_members, 0)
+        self.assertLessEqual(first.accepted_moves, first.attempted_moves)
+
+    def test_character_two_swap_anneal_rejects_nonpositive_temperature(
+        self,
+    ) -> None:
+        with self.assertRaisesRegex(ValueError, "temperature"):
+            character_two_swap_anneal(
+                (0, 15, 23, 28, 29, 31),
+                universe_size=5,
+                target_size=6,
+                include_empty=True,
+                frequency_cap=3,
+                target_characters=5,
+                seed=29,
+                iterations=1,
+                neighbor_limit=4,
+                initial_temperature=0.0,
+            )
+
+    def test_character_two_swap_anneal_preserves_empty0_with_weight_zero(
+        self,
+    ) -> None:
+        result = character_two_swap_anneal(
+            (7, 11, 13, 14, 15, 31),
+            universe_size=5,
+            target_size=6,
+            include_empty=False,
+            frequency_cap=3,
+            target_characters=5,
+            seed=6,
+            iterations=1,
+            neighbor_limit=1_000,
+            minimum_weight=0,
+            initial_temperature=1e100,
+            final_temperature=1e100,
+        )
+        self.assertNotIn(0, result.family)
+
+    def test_sampled_character_two_swap_anneal_is_reproducible_and_safe(
+        self,
+    ) -> None:
+        arguments = {
+            "initial_family": (0, 15, 23, 28, 29, 31),
+            "universe_size": 5,
+            "target_size": 6,
+            "include_empty": True,
+            "frequency_cap": 3,
+            "target_characters": 5,
+            "seed": 31,
+            "iterations": 8,
+            "neighbor_limit": 4,
+            "pair_attempt_limit": 8,
+            "minimum_weight": 1,
+            "initial_temperature": 1.0,
+            "final_temperature": 0.01,
+        }
+        first = sampled_character_two_swap_anneal(**arguments)
+        second = sampled_character_two_swap_anneal(**arguments)
+        self.assertEqual(first.family, second.family)
+        self.assertEqual(first.eligible_characters, second.eligible_characters)
+        self.assertEqual(
+            first.uncovered_character_pairs,
+            second.uncovered_character_pairs,
+        )
+        self.assertEqual(first.character_pressure, second.character_pressure)
+        self.assertEqual(first.attempted_moves, second.attempted_moves)
+        self.assertEqual(first.accepted_moves, second.accepted_moves)
+        self.assertEqual(len(first.family), 6)
+        self.assertEqual(len(set(first.family)), 6)
+        self.assertTrue(is_union_closed(first.family))
+        self.assertIn(0, first.family)
+        self.assertIn(31, first.family)
+        evaluation = evaluate_family(first.family, 5, 6)
+        self.assertEqual(evaluation.nonseparating, 0)
+        self.assertEqual(evaluation.unused_elements, 0)
+        self.assertEqual(evaluation.small_members, 0)
+        character_frequencies = tuple(
+            len(first.family)
+            - sum(
+                (member | witness) == witness
+                for member in first.family
+            )
+            for witness in first.family
+        )
+        conflict_metrics = _principal_character_conflict_metrics(
+            first.family,
+            character_frequencies,
+            3,
+        )
+        self.assertEqual(
+            first.uncovered_character_pairs,
+            conflict_metrics[0],
+        )
+        self.assertEqual(
+            first.separator_barrier_excess,
+            conflict_metrics[1],
+        )
+        self.assertEqual(
+            first.separator_pressure,
+            conflict_metrics[2],
+        )
+        self.assertGreater(first.attempted_moves, 0)
+        self.assertLessEqual(first.accepted_moves, first.attempted_moves)
+
+    def test_sampled_character_anneal_preserves_empty0_with_weight_zero(
+        self,
+    ) -> None:
+        result = sampled_character_two_swap_anneal(
+            (7, 11, 13, 14, 15, 31),
+            universe_size=5,
+            target_size=6,
+            include_empty=False,
+            frequency_cap=3,
+            target_characters=5,
+            seed=0,
+            iterations=1,
+            neighbor_limit=1_000,
+            pair_attempt_limit=1_000,
+            minimum_weight=0,
+            initial_temperature=1e100,
+            final_temperature=1e100,
+        )
+        self.assertNotIn(0, result.family)
+
     def test_two_swap_beam_rejects_nonpositive_bounds(self) -> None:
         family = (0, 15, 23, 28, 29, 31)
         with self.assertRaisesRegex(ValueError, "beam"):
@@ -649,6 +853,118 @@ class ClosurePreservingSwapTests(unittest.TestCase):
             )
             self.assertEqual(completed.returncode, 0, completed.stderr)
             self.assertEqual(len(tuple(root.glob("character_beam_*.txt"))), 1)
+
+    def test_character_anneal_cli_writes_certificate(self) -> None:
+        family = (0, 15, 23, 28, 29, 31)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source.txt"
+            source.write_text(
+                "\n".join(f"{member:05b}" for member in family) + "\n",
+                encoding="utf-8",
+            )
+            completed = subprocess.run(
+                [
+                    sys.executable,
+                    "swap_search.py",
+                    str(source),
+                    "--target-size",
+                    "6",
+                    "--include-empty",
+                    "--search-mode",
+                    "character-anneal",
+                    "--principal-character-cap",
+                    "3",
+                    "--principal-character-target",
+                    "5",
+                    "--iterations",
+                    "1",
+                    "--neighbor-limit",
+                    "3",
+                    "--minimum-weight",
+                    "1",
+                    "--seeds",
+                    "29",
+                    "--output-directory",
+                    str(root),
+                ],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            certificates = tuple(root.glob("character_anneal_*.txt"))
+            metadata = tuple(root.glob("character_anneal_*.json"))
+            self.assertEqual(len(certificates), 1)
+            self.assertEqual(len(metadata), 1)
+            saved = tuple(
+                int(line, 2)
+                for line in certificates[0].read_text(
+                    encoding="utf-8"
+                ).splitlines()
+            )
+            self.assertTrue(is_union_closed(saved))
+            details = json.loads(metadata[0].read_text(encoding="utf-8"))
+            self.assertEqual(details["search_mode"], "character-anneal")
+            self.assertEqual(details["seed"], 29)
+
+    def test_sampled_character_anneal_cli_writes_certificate(self) -> None:
+        family = (0, 15, 23, 28, 29, 31)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source.txt"
+            source.write_text(
+                "\n".join(f"{member:05b}" for member in family) + "\n",
+                encoding="utf-8",
+            )
+            completed = subprocess.run(
+                [
+                    sys.executable,
+                    "swap_search.py",
+                    str(source),
+                    "--target-size",
+                    "6",
+                    "--include-empty",
+                    "--search-mode",
+                    "sampled-character-anneal",
+                    "--principal-character-cap",
+                    "3",
+                    "--principal-character-target",
+                    "5",
+                    "--iterations",
+                    "2",
+                    "--neighbor-limit",
+                    "3",
+                    "--pair-attempt-limit",
+                    "8",
+                    "--minimum-weight",
+                    "1",
+                    "--seeds",
+                    "31",
+                    "--output-directory",
+                    str(root),
+                ],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            certificates = tuple(
+                root.glob("sampled_character_anneal_*.txt")
+            )
+            metadata = tuple(
+                root.glob("sampled_character_anneal_*.json")
+            )
+            self.assertEqual(len(certificates), 1)
+            self.assertEqual(len(metadata), 1)
+            details = json.loads(metadata[0].read_text(encoding="utf-8"))
+            self.assertEqual(
+                details["search_mode"], "sampled-character-anneal"
+            )
+            self.assertEqual(details["pair_attempt_limit"], 8)
+            self.assertEqual(details["seed"], 31)
+            self.assertIn("separator_barrier_excess", details)
+            self.assertIn("separator_pressure", details)
 
     def test_swap_anneal_preserves_all_hard_invariants(self) -> None:
         initial = (0, 0b0111, 0b1011, 0b1101, 0b1110, 0b1111)
