@@ -6,12 +6,15 @@ __pycache__/
 .ruff_cache/
 
 # 实验产物与证书：体积大、可由代码重跑，不入库（本地保留）
-results/
+results/*
 proofs/
 tools/drat-trim/
 
 # 例外：保留小体积的清单/摘要，便于复现对账
 !results/*.md
+!results/round10_embedding_cap33_empty1_seed2026082412_embedded.txt
+!results/round10_embedding_cap34_empty0_seed2026082421_embedded.txt
+!results/round11_threshold_cap34_empty0_seed2026082541_embedded.txt
 !proofs/**/manifest.json
 
 # vendored 第三方 SAT 求解器（含编译好的 .so，按 README 用 pip 装即可）

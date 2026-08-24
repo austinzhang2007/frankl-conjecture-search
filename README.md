@@ -2,12 +2,14 @@
 
 本目录搜索有限集合族 \(\mathcal F\subseteq 2^{[m]}\)，使其对并封闭，且每个元素都严格少于一半的成员集合出现。任何通过两套验证器的此类族都是 Frankl 猜想的有限反例；求解器超时、启发式低分或缺少闭包的候选都不是反例。
 
-## 截至 2026-08-10 的文献边界
+## 截至 2026-08-25 的文献边界
 
 猜想仍被近期研究作为开放问题处理。2025 年 Bouchard 研究最小反例的必要条件；2025 年 12 月发表、编入 2026 年卷的 Colbert 论文仍只证明若干特殊类，而不是一般情形：
 
 - [Bouchard, *On the lattice formulation of the union-closed sets conjecture* (2025)](https://arxiv.org/abs/2503.00277)
 - [Colbert, *Chain Conditions and Optimal Elements in Generalized Union-Closed Families of Sets* (2025/2026)](https://doi.org/10.1007/s11083-025-09717-w)
+- [van der Hout–Roos, *Some results and conjectures related to Frankl’s union closed conjecture* (2026)](https://doi.org/10.23952/jano.8.2026.1.02) 的期刊摘要明确称一般猜想仍未解决。
+- [DeFranco, *On Boolean polynomials and the Union-Closed Conjecture* (2026)](https://arxiv.org/abs/2606.26191) 给出固定参数的等价多项式判据，不给一般证明或反例。
 - [Bouchard, *Supersaturation in union-closed families of sets* (2026)](https://arxiv.org/abs/2607.26425) 研究链数极值，不给一般证明或反例。
 
 有限边界为：
@@ -22,7 +24,7 @@
 m=13,\qquad n=53,\qquad f_i\le26.
 \]
 
-项目仍保留 \(13/51\) 作为历史边界的审计基线。后续资料只引用 50 而遗漏 Hore，不构成对 2018 定理的勘误；截至核对日未找到已发表的撤回或修正。
+项目仍保留 \(13/51\) 作为历史边界的审计基线。后续资料只引用 50 而遗漏 Hore，不构成对 2018 定理的勘误；截至核对日未找到已发表的撤回或修正。按 arXiv 原始记录和最新提交检索，2026 年 8 月 1–25 日没有出现改变开放状态或有限边界的新原始论文。
 
 ## 目标与 bitset 约定
 
@@ -42,6 +44,10 @@ python3 independent_verifier.py candidate.txt
 ```
 
 第一套验证器使用结构化结果和确定性首个闭包违例；第二套验证器不导入第一套的任何代码，只使用整数、位运算、循环和字典成员查询。
+`character_cover_verifier.py` 进一步不导入任何项目搜索器、MILP 或第三方库，
+从已验证族重建全部主字符，并按列数穷举合格字符的所有子集。它只在
+`--max-eligible` 安全上限内运行，用于把固定半格的最少覆盖列数从求解器
+状态升级为独立整数/bitset 有限计算。
 
 ## 数学约束及其安全性
 
@@ -220,6 +226,23 @@ python3.13 swap_search.py \
 separating 和无 1/2 元非空成员。beam 允许跨越暂时变差的平台，但宽度
 和深度仍是启发式截断。
 
+`character-anneal` 完整扫描每个状态的 genuine two-swap 邻域；
+`sampled-character-anneal` 则按记录种子抽取闭删除对，对抽中的删除对
+仍完整枚举合法二补入。后者把 `m=13,n=53` 的单步基准从约 28–39 秒
+降到约 0.25–0.9 秒，但负结果只属于采样启发式。字符目标还计算每个未
+分离行对的最低频主字符 `d(A,B)`，按“低频字符缺口、最大屏障超额、
+未分离行对数、屏障平方压力、字符压力、负低频字符数”词典序排序。
+该屏障避免用少量极高频、极难修复的冲突换取表面较小的未分离对数。
+
+`sampled-embedding-anneal` 进一步直接优化 13 个互异主字符分离嵌入的
+频率阈值。若正频率的第 13 小值为 `q_13`，每对成员的最低分离字符频率
+的最大值为 `s`，则任何 13 列分离嵌入的 cap 必有
+`L=max(q_13,s)`；这是字符数和逐对分离两个必要条件的直接推论。确定性
+贪心 set cover 列数 `G` 只作精确最少列数的上界；MILP 生成嵌入族，
+两套 bitset 验证器核对输出族，而 `character_cover_verifier.py` 以按列数
+穷举独立认证固定半格的最少列数。原 `sampled-character-anneal` 保持独立
+且种子行为不变。
+
 ## 当前结果
 
 - `proofs/small/`：\(m=1,\ldots,6\) × 空集有/无共 12 个分支，DRAT 与 LRAT 均已独立验证。这是有限范围计算证明，不是整个猜想的证明。
@@ -231,7 +254,7 @@ separating 和无 1/2 元非空成员。beam 允许跨越暂时变差的平台�
 - \(n=53\) 的克隆校准：含空集 [\(\Delta=5\)](results/best_m13_n53_delta5_empty1_cloned.txt)，无空集 [\(\Delta=7\)](results/best_m13_n53_delta7_empty0_cloned.txt)，均经两套验证器通过，仍非 separating。
 - 同时满足“全使用、separating、无 1/2 元非空成员”的启发式纪录：
   - \(n=51\)：无空集 [\(\Delta=15,P=578\)](results/steepest_relaxed_n51_empty0_delta15.txt)，含空集 [\(\Delta=13,P=408\)](results/cap30_relaxed_sf_valid_delta13.txt)；
-  - \(n=53\)：无空集 [\(\Delta=15,P=551\)](results/relaxed_empty0_sf_valid_delta15.txt)，含空集 [\(\Delta=13,P=379\)](results/relaxed_finalpair_valid_m13_n53_delta13_empty1_seed2026073174.txt)。
+  - \(n=53\)：无空集 [\(\Delta=15,P=551\)](results/relaxed_empty0_sf_valid_delta15.txt)，含空集 [\(\Delta=13,P=376\)](results/round8_coord_beam_empty1_w5_d6_n100/two_swap_beam_m13_n53_delta13_empty1_width5_depth6.txt)。
 - relaxed swap 同伦从非 separating 的 \(\Delta=5\) 克隆族出发，先得到
   \(\Delta=9\)、只剩四对重复列的中间态，再由分层 two-swap beam
   得到 \(\Delta=11\)、只剩一对重复列的中间态；最后拆分该列对，
@@ -252,12 +275,14 @@ separating 和无 1/2 元非空成员。beam 允许跨越暂时变差的平台�
   重复列；其 \(k\le4\) cap31 修复邻域共检查超过 330 万个端点而未
   得到 separating 族。
 - 固定并半格列枚举：四个 6 元校准族在目标 cap 下分别只有 0、0、0、1 个非常值低频并同态列，不能分离 51/53 个成员。因此简单“拆克隆列”分支被精确排除。
-- Round 7 的全局 CEGAR 割库含 305,619 条不同的有效闭包三元组，
+- Round 8 的全局 CEGAR 割库含 473,805 条不同的有效闭包三元组，
   SHA-256 为
-  `f83fd0f86cb0e19b75aab5e2ab5303ec694366713690b453256d3bd7f8a92df0`。
-  对 \(h=3,\ldots,13\) 的两个空集分支各推进两轮，全部为
-  `round_limit`；这些割可独立检查为 \(u=a\cup b\)，但不是 UNSAT
-  证明。
+  `ae8f9c16716bbe61aa27e4cbcd5998fd693d6602b122b024deda6f5198fa893c`。
+  在原 305,619 条基础上，对 \(h=3\) 两分支追加 1+10 轮，对
+  \(h=4,\ldots,13\) 两分支各追加 5 轮，均为 `round_limit` 且没有
+  闭合候选；随后只固定 \(h\ge3\) 的两分支再各跑 10 轮，把缓存从
+  450,199 扩到 473,805。缓存已逐行独立检查为 473,805 个唯一的
+  \(u=a\cup b\) 三元组；它仍不是 UNSAT 证明。
 - 从 cap32 字符平台出发，完整 \(k=1,2,3\) 字符交换邻域分别检查
   914、225,920、27,693,223 个闭合端点，均最多只有 12 个频率不超过
   32 的主字符。该结论只覆盖指定起点的三交换球。
@@ -266,6 +291,56 @@ separating 和无 1/2 元非空成员。beam 允许跨越暂时变差的平台�
   唯一共同的最低频分离见证频率为 37。指定该见证的完整五交换分支
   覆盖 27,101 个闭删除基和 222 个阈值可行端点，仍最多 12 个低频
   字符；没有输出候选。
+- cap32 的重复字符重嵌入给出一个经两套 bitset 验证器通过的 53 元
+  并封闭族，\(\max f=32,\Delta=11\)，但仍有一对重复列和小成员；
+  它是合法近例而不是反例，也不是最小底集结构纪录。从其改进中心完整
+  扫描三/四交换修复球，分别检查 289,576 和 3,059,062 个有效扩展，
+  均无结构合格命中。
+- 从 cap32 的 13 字符/14 未覆盖对中心做宽 10、深 8、每状态 300
+  邻居的字符 beam，展开 71 个状态和 21,300 个优选邻居，最佳指标
+  未改善；这是截断启发式阴性结果。
+- 无空集的 \(\Delta=13,\max f=33\) 单重复列中心完整扫描
+  \(k=1,2,3,4\) 修复球，分别检查 299、17,632、477,031、
+  7,446,462 个有效扩展，均无 separating 命中。这只严格覆盖指定
+  中心的局部球，没有独立 proof checker。
+- 含空集结构合格纪录由坐标 two-swap beam 把压力从 379 降到 376，
+  新证书经两套验证器通过。以新中心为起点的 cap32 完整
+  \(k=1,2,3,4\) 修复球分别检查 0、301、25,878、609,613 个有效
+  扩展，均无 \(\Delta=11\) 结构合格命中。
+- Round 9 在真实 cap26 字符目标上首次离开零字符平台：两个 500 步
+  sampled-character 种子分别达到 4 与 3 个频率不超过 26 的主字符。
+  两套独立 bitset 验证器在临时频率上限 53 下核对了成员数、互异性、
+  并封闭和当前坐标频率；另一次整数结构检查确认空集/全集分支以及
+  `nonseparating=unused=small_members=0`。但 cap26 下仍有 247/452 对
+  未分离行，精确 13 列嵌入分别至少要到 cap40/cap41；它们是启发式
+  踏脚石，不是反例。完整参数、哈希和受限五交换结果见
+  [Round 9 摘要](results/round9_summary.md)。
+- Round 10 的精确谱审计显示，单纯增加 cap26 主字符会把真实 13 列嵌入
+  阈值从 cap37 恶化到 cap40/cap41。新嵌入阈值目标确认 empty1/empty0
+  的精确阈值仍为 cap33/cap34。独立纯整数检查器重建各 13 个合格主字符，
+  按列数递增分别检查 8,100/8,191 个子集后认证最少覆盖列数为 10/12；
+  两个重嵌入族
+  仍为 `Delta=13/15`，不是反例。固定中心阴性扫描也不是全局证明。
+  完整参数与哈希见
+  [Round 10 摘要](results/round10_summary.md)。
+- Round 10 又把全局 CEGAR 缓存从 476,219 扩到 478,530 条不同的有效
+  闭包三元组；两空集分支新增单轮都为 `round_limit`，没有闭合候选、
+  UNSAT 或 proof trace。缓存逐行审计 0 错误，SHA-256 为
+  `9069d8681331937f854bcdd1f33d0db92aa955678cd6d0a691a6547e498ba8d2`；
+  有效 cut 缓存本身仍不是证明证书。
+- Round 11 将嵌入退火词典序改成“先跨越 `L<=cap` 与 `G<=13`，
+  再优化 cap 专属缺陷”，并在输出写入
+  `objective_version=threshold-crossing-v2`。empty1 的五个 500 步诊断
+  均未降低 `L=33`；empty0 把 cap33 未分离行对从 3 降到 2，但重嵌入
+  仍为 cap34、最少 12 列、`Delta=15`。全邻域旧目标下降能把可用字符
+  增到 11，却把 `L` 恶化到 36，说明该方向是权衡而不是 cap34 突破。
+  这是启发式迹象，不是局部或全局无解证明。详见
+  [Round 11 摘要](results/round11_summary.md)。
+- Round 11 的 MILP CEGAR 两分支与新增每次调用 100,000 冲突预算的 PB-SAT
+  两分支各续跑一轮，最终公共缓存为 482,176 条唯一有效三元组，逐行审计
+  0 错误，SHA-256
+  `c115ac02b9d1b750928c0dc0410cf65d03e71f38f17900c0839644367d34f99d`。
+  四次都没有闭合候选、UNSAT 或 proof trace；缓存仍不是证明证书。
 
 没有找到反例，也没有得到 \(13/51\) 或 \(13/53\) 的无解证书。
 
@@ -278,6 +353,8 @@ make verify-swaps
 make verify-round4
 make verify-round5
 make verify-round6
+make verify-round10
+make verify-round11
 
 python3 verifier.py results/best_m13_n51_delta5_empty0_cloned.txt \
   --max-frequency 28

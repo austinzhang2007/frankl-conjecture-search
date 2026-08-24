@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import argparse
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import json
 import math
 from pathlib import Path
@@ -45,6 +45,10 @@ class TwoSwapNeighbor:
     eligible_characters: int | None = None
     character_pressure: int | None = None
     uncovered_character_pairs: int | None = None
+    separator_barrier_excess: int | None = None
+    separator_pressure: int | None = None
+    embedding_cap_lower_bound: int | None = None
+    greedy_cover_columns: int | None = None
 
 
 @dataclass(frozen=True)
@@ -85,6 +89,23 @@ class CharacterBeamResult:
     expanded_states: int
     generated_neighbors: int
     elapsed_seconds: float
+
+
+@dataclass(frozen=True)
+class CharacterAnnealResult:
+    seed: int
+    family: tuple[int, ...]
+    eligible_characters: int
+    uncovered_character_pairs: int
+    character_pressure: int
+    iterations: int
+    attempted_moves: int
+    accepted_moves: int
+    elapsed_seconds: float
+    separator_barrier_excess: int | None = None
+    separator_pressure: int | None = None
+    embedding_cap_lower_bound: int | None = None
+    greedy_cover_columns: int | None = None
 
 
 def is_union_closed(family: Iterable[int]) -> bool:
@@ -349,6 +370,170 @@ def _principal_character_metrics(
     return eligible, uncovered, pressure
 
 
+def _character_objective_key(
+    eligible: int,
+    uncovered: int,
+    pressure: int,
+    target_characters: int,
+) -> tuple[int, int, int, int]:
+    return (
+        max(0, target_characters - eligible),
+        uncovered,
+        pressure,
+        -eligible,
+    )
+
+
+def _character_objective_energy(
+    eligible: int,
+    uncovered: int,
+    pressure: int,
+    target_characters: int,
+    target_size: int,
+    frequency_cap: int,
+) -> float:
+    """Encode the exact character key on an approximately unit first scale."""
+    pair_bound = target_size * (target_size - 1) // 2
+    pressure_bound = (
+        target_characters * max(target_size, frequency_cap + 1) ** 2
+    )
+    eligible_penalty = target_size - min(eligible, target_size)
+    packed = (
+        (
+            (
+                max(0, target_characters - eligible) * (pair_bound + 1)
+                + uncovered
+            )
+            * (pressure_bound + 1)
+            + pressure
+        )
+        * (target_size + 1)
+        + eligible_penalty
+    )
+    normalizer = (
+        (pair_bound + 1) * (pressure_bound + 1) * (target_size + 1)
+    )
+    return packed / normalizer
+
+
+def _barrier_character_objective_key(
+    eligible: int,
+    uncovered: int,
+    barrier_excess: int,
+    separator_pressure: int,
+    character_pressure: int,
+    target_characters: int,
+) -> tuple[int, int, int, int, int, int]:
+    return (
+        max(0, target_characters - eligible),
+        barrier_excess,
+        uncovered,
+        separator_pressure,
+        character_pressure,
+        -eligible,
+    )
+
+
+def _barrier_character_objective_energy(
+    eligible: int,
+    uncovered: int,
+    barrier_excess: int,
+    separator_pressure: int,
+    character_pressure: int,
+    target_characters: int,
+    target_size: int,
+) -> float:
+    """Embed the barrier objective in a bounded lexicographic energy."""
+    pair_bound = target_size * (target_size - 1) // 2
+    separator_pressure_bound = pair_bound * target_size * target_size
+    character_pressure_bound = (
+        target_characters * target_size * target_size
+    )
+    scale = float(target_size + 1)
+    energy = float(max(0, target_characters - eligible))
+    energy += barrier_excess / scale
+    scale *= pair_bound + 1
+    energy += uncovered / scale
+    scale *= separator_pressure_bound + 1
+    energy += separator_pressure / scale
+    scale *= character_pressure_bound + 1
+    energy += character_pressure / scale
+    scale *= target_size + 1
+    energy += (target_size - min(eligible, target_size)) / scale
+    return energy
+
+
+def _embedding_provisional_objective_key(
+    lower_bound: int,
+    eligible: int,
+    character_pressure: int,
+    frequency_cap: int,
+    target_characters: int,
+) -> tuple[int, int, int, int, int]:
+    return (
+        max(0, lower_bound - frequency_cap),
+        lower_bound,
+        max(0, target_characters - eligible),
+        character_pressure,
+        -eligible,
+    )
+
+
+def _embedding_objective_key(
+    lower_bound: int,
+    greedy_columns: int,
+    eligible: int,
+    uncovered: int,
+    barrier_excess: int,
+    separator_pressure: int,
+    character_pressure: int,
+    frequency_cap: int,
+    target_characters: int,
+) -> tuple[int, int, int, int, int, int, int, int, int, int]:
+    return (
+        max(0, lower_bound - frequency_cap),
+        max(0, greedy_columns - target_characters),
+        lower_bound,
+        max(0, target_characters - eligible),
+        barrier_excess,
+        uncovered,
+        separator_pressure,
+        character_pressure,
+        greedy_columns,
+        -eligible,
+    )
+
+
+def _embedding_objective_energy(
+    lower_bound: int,
+    greedy_columns: int,
+    eligible: int,
+    uncovered: int,
+    barrier_excess: int,
+    separator_pressure: int,
+    character_pressure: int,
+    frequency_cap: int,
+    target_characters: int,
+    target_size: int,
+) -> float:
+    """Return a bounded Metropolis surrogate, not an exact ranking key."""
+    base = float(target_size + 2)
+    pair_bound = target_size * (target_size - 1) // 2
+    separator_bound = max(1, pair_bound * target_size * target_size)
+    character_bound = max(1, target_characters * target_size * target_size)
+    energy = float(max(0, lower_bound - frequency_cap))
+    energy += max(0, greedy_columns - target_characters) / base
+    energy += lower_bound / base**2
+    energy += max(0, target_characters - eligible) / base**3
+    energy += barrier_excess / base**4
+    energy += (uncovered / max(1, pair_bound)) / base**5
+    energy += (separator_pressure / separator_bound) / base**6
+    energy += (character_pressure / character_bound) / base**7
+    energy += greedy_columns / base**8
+    energy += (target_size - min(eligible, target_size)) / base**9
+    return energy
+
+
 def _two_swap_character_frequencies(
     family: Iterable[int],
     ideal_sizes: dict[int, int],
@@ -401,6 +586,140 @@ def _uncovered_principal_character_pairs(
     return sum(
         count * (count - 1) // 2 for count in signature_counts.values()
     )
+
+
+def _principal_character_conflict_metrics(
+    family: Iterable[int],
+    character_frequencies: Iterable[int],
+    frequency_cap: int,
+) -> tuple[int, int, int]:
+    """Measure how expensive the row pairs missed by eligible characters are.
+
+    Returns the number of uncovered row pairs, the largest excess of a
+    pair's cheapest principal separator over the frequency cap, and the sum
+    of squared excesses. Only pairs colliding under all currently eligible
+    characters require the more expensive separator scan.
+    """
+    members = tuple(sorted(family))
+    frequencies = tuple(character_frequencies)
+    if len(members) != len(frequencies):
+        raise ValueError("character frequencies must align with the family")
+    eligible_indices = tuple(
+        index
+        for index, frequency in enumerate(frequencies)
+        if 0 < frequency <= frequency_cap
+    )
+    signature_groups: dict[int, list[int]] = {}
+    for row, member in enumerate(members):
+        signature = 0
+        for column, witness_index in enumerate(eligible_indices):
+            witness = members[witness_index]
+            if member | witness != witness:
+                signature |= 1 << column
+        signature_groups.setdefault(signature, []).append(row)
+
+    uncovered = 0
+    barrier_excess = 0
+    separator_pressure = 0
+    for rows in signature_groups.values():
+        for left_index, left in enumerate(rows):
+            for right in rows[left_index + 1 :]:
+                minimum_separator = min(
+                    frequency
+                    for witness, frequency in zip(members, frequencies)
+                    if (
+                        (members[left] | witness != witness)
+                        != (members[right] | witness != witness)
+                    )
+                )
+                excess = minimum_separator - frequency_cap
+                if excess <= 0:
+                    raise AssertionError(
+                        "eligible separator omitted from row signature"
+                    )
+                uncovered += 1
+                barrier_excess = max(barrier_excess, excess)
+                separator_pressure += excess * excess
+    return uncovered, barrier_excess, separator_pressure
+
+
+def _principal_embedding_lower_bound(
+    family: Iterable[int],
+    character_frequencies: Iterable[int],
+    target_characters: int,
+) -> int:
+    """Lower-bound the cap of a distinct separating character embedding.
+
+    Any target-character embedding needs that many positive characters and
+    a character separating every row pair.  At the target-th smallest
+    positive frequency, the existing conflict barrier is exactly the extra
+    frequency needed to meet the latter condition.
+    """
+    members = tuple(sorted(family))
+    frequencies = tuple(character_frequencies)
+    if len(members) != len(frequencies):
+        raise ValueError("character frequencies must align with the family")
+    if target_characters <= 0:
+        raise ValueError("target character count must be positive")
+    positive = sorted(value for value in frequencies if value > 0)
+    if len(positive) < target_characters:
+        return len(members) + 1
+    count_threshold = positive[target_characters - 1]
+    _, barrier_excess, _ = _principal_character_conflict_metrics(
+        members,
+        frequencies,
+        count_threshold,
+    )
+    return count_threshold + barrier_excess
+
+
+def _greedy_principal_cover_indices(
+    family: Iterable[int],
+    character_frequencies: Iterable[int],
+    frequency_cap: int,
+) -> tuple[int, ...]:
+    """Greedily cover every unordered row pair with eligible characters."""
+    members = tuple(sorted(family))
+    frequencies = tuple(character_frequencies)
+    if len(members) != len(frequencies):
+        raise ValueError("character frequencies must align with the family")
+    eligible = tuple(
+        index
+        for index, value in enumerate(frequencies)
+        if 0 < value <= frequency_cap
+    )
+    pair_count = len(members) * (len(members) - 1) // 2
+    full_cover = (1 << pair_count) - 1
+    covers: dict[int, int] = {}
+    for index in eligible:
+        witness = members[index]
+        cover = 0
+        pair = 0
+        for left in range(len(members)):
+            left_value = members[left] | witness != witness
+            for right in range(left + 1, len(members)):
+                if left_value != (members[right] | witness != witness):
+                    cover |= 1 << pair
+                pair += 1
+        covers[index] = cover
+
+    uncovered = full_cover
+    selected: list[int] = []
+    remaining = set(eligible)
+    while uncovered:
+        best_index = None
+        best_gain = 0
+        for index in sorted(remaining):
+            gain = (covers[index] & uncovered).bit_count()
+            if gain > best_gain:
+                best_index = index
+                best_gain = gain
+        if best_index is None:
+            raise ValueError("frequency cap cannot separate all rows")
+        selected.append(best_index)
+        remaining.remove(best_index)
+        uncovered &= ~covers[best_index]
+    return tuple(selected)
 
 
 def _two_swap_evaluation_summary(
@@ -528,6 +847,8 @@ def best_two_swap_neighbors(
             minimum_weight,
         ):
             proposal = two_swap_family(members, removed_pair, replacements)
+            if (0 in proposal) != include_empty:
+                continue
             if proposal in seen_families:
                 continue
             seen_families.add(proposal)
@@ -1018,6 +1339,602 @@ def character_two_swap_beam_search(
     )
 
 
+def character_two_swap_anneal(
+    initial_family: Iterable[int],
+    universe_size: int,
+    target_size: int,
+    include_empty: bool,
+    frequency_cap: int,
+    target_characters: int,
+    seed: int,
+    iterations: int,
+    neighbor_limit: int,
+    minimum_weight: int = 1,
+    initial_temperature: float = 1.0,
+    final_temperature: float = 0.001,
+) -> CharacterAnnealResult:
+    """Anneal over exact two-swap neighbor pools ranked by join characters."""
+    started = time.monotonic()
+    if frequency_cap < 0:
+        raise ValueError("character frequency cap must be nonnegative")
+    if target_characters <= 0:
+        raise ValueError("target character count must be positive")
+    if iterations < 0:
+        raise ValueError("iterations must be nonnegative")
+    if neighbor_limit <= 0:
+        raise ValueError("neighbor_limit must be positive")
+    if initial_temperature <= 0 or final_temperature <= 0:
+        raise ValueError("temperature values must be positive")
+    family = tuple(sorted(set(initial_family)))
+    full_universe = (1 << universe_size) - 1
+    evaluation = evaluate_family(family, universe_size, target_size)
+    if (
+        len(family) != target_size
+        or not is_union_closed(family)
+        or (0 in family) != include_empty
+        or full_universe not in family
+        or evaluation.nonseparating
+        or evaluation.unused_elements
+        or evaluation.small_members
+    ):
+        raise ValueError("initial family violates a hard invariant")
+
+    eligible, uncovered, pressure = _principal_character_metrics(
+        family, frequency_cap, target_characters
+    )
+    best_family = family
+    best_eligible = eligible
+    best_uncovered = uncovered
+    best_pressure = pressure
+    rng = random.Random(seed)
+    attempted = 0
+    accepted = 0
+
+    for step in range(iterations):
+        neighbors = best_two_swap_neighbors(
+            family,
+            universe_size,
+            target_size,
+            include_empty,
+            minimum_weight=minimum_weight,
+            limit=neighbor_limit,
+            allow_structural_violations=False,
+            principal_character_cap=frequency_cap,
+            principal_character_target=target_characters,
+            character_first=True,
+        )
+        if not neighbors:
+            break
+        attempted += 1
+        neighbor = rng.choice(neighbors)
+        assert neighbor.eligible_characters is not None
+        assert neighbor.uncovered_character_pairs is not None
+        assert neighbor.character_pressure is not None
+        current_energy = _character_objective_energy(
+            eligible,
+            uncovered,
+            pressure,
+            target_characters,
+            target_size,
+            frequency_cap,
+        )
+        proposed_energy = _character_objective_energy(
+            neighbor.eligible_characters,
+            neighbor.uncovered_character_pairs,
+            neighbor.character_pressure,
+            target_characters,
+            target_size,
+            frequency_cap,
+        )
+        fraction = step / max(1, iterations - 1)
+        temperature = initial_temperature * (
+            final_temperature / initial_temperature
+        ) ** fraction
+        energy_increase = proposed_energy - current_energy
+        if energy_increase <= 0 or rng.random() < math.exp(
+            -energy_increase / temperature
+        ):
+            family = neighbor.family
+            eligible = neighbor.eligible_characters
+            uncovered = neighbor.uncovered_character_pairs
+            pressure = neighbor.character_pressure
+            accepted += 1
+
+        if _character_objective_key(
+            eligible,
+            uncovered,
+            pressure,
+            target_characters,
+        ) < _character_objective_key(
+            best_eligible,
+            best_uncovered,
+            best_pressure,
+            target_characters,
+        ):
+            best_family = family
+            best_eligible = eligible
+            best_uncovered = uncovered
+            best_pressure = pressure
+
+    return CharacterAnnealResult(
+        seed,
+        best_family,
+        best_eligible,
+        best_uncovered,
+        best_pressure,
+        iterations,
+        attempted,
+        accepted,
+        time.monotonic() - started,
+    )
+
+
+def sampled_character_two_swap_anneal(
+    initial_family: Iterable[int],
+    universe_size: int,
+    target_size: int,
+    include_empty: bool,
+    frequency_cap: int,
+    target_characters: int,
+    seed: int,
+    iterations: int,
+    neighbor_limit: int,
+    pair_attempt_limit: int,
+    minimum_weight: int = 1,
+    initial_temperature: float = 1.0,
+    final_temperature: float = 0.001,
+    embedding_first: bool = False,
+) -> CharacterAnnealResult:
+    """Anneal after sampling one pair-removable deletion per iteration.
+
+    Unlike character_two_swap_anneal, this heuristic does not scan every
+    deletion pair. It shuffles the unprotected pairs, tests at most
+    pair_attempt_limit of them for removability, and fully enumerates the
+    legal two-set completions of the first pair that yields a valid neighbor.
+    Every accepted state still satisfies all hard invariants.
+    """
+    started = time.monotonic()
+    if frequency_cap < 0:
+        raise ValueError("character frequency cap must be nonnegative")
+    if target_characters <= 0:
+        raise ValueError("target character count must be positive")
+    if iterations < 0:
+        raise ValueError("iterations must be nonnegative")
+    if neighbor_limit <= 0:
+        raise ValueError("neighbor_limit must be positive")
+    if pair_attempt_limit <= 0:
+        raise ValueError("pair_attempt_limit must be positive")
+    if initial_temperature <= 0 or final_temperature <= 0:
+        raise ValueError("temperature values must be positive")
+
+    family = tuple(sorted(set(initial_family)))
+    full_universe = (1 << universe_size) - 1
+    evaluation = evaluate_family(family, universe_size, target_size)
+    if (
+        len(family) != target_size
+        or not is_union_closed(family)
+        or (0 in family) != include_empty
+        or full_universe not in family
+        or evaluation.nonseparating
+        or evaluation.unused_elements
+        or evaluation.small_members
+    ):
+        raise ValueError("initial family violates a hard invariant")
+
+    eligible, uncovered, pressure = _principal_character_metrics(
+        family, frequency_cap, target_characters
+    )
+    initial_ideal_sizes = _principal_ideal_sizes(family)
+    initial_character_frequencies = tuple(
+        len(family) - initial_ideal_sizes[witness]
+        for witness in family
+    )
+    (
+        conflict_uncovered,
+        barrier_excess,
+        separator_pressure,
+    ) = _principal_character_conflict_metrics(
+        family,
+        initial_character_frequencies,
+        frequency_cap,
+    )
+    if conflict_uncovered != uncovered:
+        raise AssertionError("inconsistent uncovered-pair metrics")
+    embedding_lower_bound = None
+    greedy_cover_columns = None
+    if embedding_first:
+        embedding_lower_bound = _principal_embedding_lower_bound(
+            family,
+            initial_character_frequencies,
+            target_characters,
+        )
+        greedy_cover_columns = len(
+            _greedy_principal_cover_indices(
+                family,
+                initial_character_frequencies,
+                embedding_lower_bound,
+            )
+        )
+    best_family = family
+    best_eligible = eligible
+    best_uncovered = uncovered
+    best_pressure = pressure
+    best_barrier_excess = barrier_excess
+    best_separator_pressure = separator_pressure
+    best_embedding_lower_bound = embedding_lower_bound
+    best_greedy_cover_columns = greedy_cover_columns
+    rng = random.Random(seed)
+    attempted = 0
+    accepted = 0
+    protected = {full_universe}
+    if include_empty:
+        protected.add(0)
+
+    for step in range(iterations):
+        original_evaluation = evaluate_family(
+            family, universe_size, target_size
+        )
+        distinction_counts = _element_pair_distinction_counts(
+            family, universe_size
+        )
+        ideal_sizes = _principal_ideal_sizes(family)
+        removable_candidates = tuple(
+            member for member in family if member not in protected
+        )
+        deletion_pairs = [
+            (left, right)
+            for left_index, left in enumerate(removable_candidates)
+            for right in removable_candidates[left_index + 1 :]
+        ]
+        rng.shuffle(deletion_pairs)
+        neighbors: list[TwoSwapNeighbor] = []
+
+        for removed_pair in deletion_pairs[:pair_attempt_limit]:
+            removed = set(removed_pair)
+            remaining = tuple(
+                member for member in family if member not in removed
+            )
+            if not is_union_closed(remaining):
+                continue
+            for replacements in admissible_pair_replacements(
+                family,
+                removed_pair,
+                universe_size,
+                minimum_weight,
+            ):
+                proposal = two_swap_family(
+                    family, removed_pair, replacements
+                )
+                if (0 in proposal) != include_empty:
+                    continue
+                proposed_evaluation = _two_swap_evaluation_summary(
+                    original_evaluation,
+                    distinction_counts,
+                    removed_pair,
+                    replacements,
+                    universe_size,
+                    target_size,
+                )
+                if (
+                    proposed_evaluation.nonseparating
+                    or proposed_evaluation.unused_elements
+                    or proposed_evaluation.small_members
+                ):
+                    continue
+                character_frequencies = _two_swap_character_frequencies(
+                    family,
+                    ideal_sizes,
+                    removed_pair,
+                    replacements,
+                )
+                proposed_eligible = sum(
+                    0 < frequency <= frequency_cap
+                    for frequency in character_frequencies
+                )
+                positive_frequencies = sorted(
+                    frequency
+                    for frequency in character_frequencies
+                    if frequency > 0
+                )
+                proposed_pressure = sum(
+                    max(0, frequency - frequency_cap) ** 2
+                    for frequency in positive_frequencies[:target_characters]
+                )
+                proposed_pressure += max(
+                    0, target_characters - len(positive_frequencies)
+                ) * (frequency_cap + 1) ** 2
+                if embedding_first:
+                    proposed_embedding_lower_bound = (
+                        _principal_embedding_lower_bound(
+                            proposal,
+                            character_frequencies,
+                            target_characters,
+                        )
+                    )
+                    proposed_uncovered = None
+                    proposed_barrier_excess = None
+                    proposed_separator_pressure = None
+                else:
+                    (
+                        proposed_uncovered,
+                        proposed_barrier_excess,
+                        proposed_separator_pressure,
+                    ) = _principal_character_conflict_metrics(
+                        proposal,
+                        character_frequencies,
+                        frequency_cap,
+                    )
+                    proposed_embedding_lower_bound = None
+                neighbors.append(
+                    TwoSwapNeighbor(
+                        removed_pair,
+                        replacements,
+                        proposal,
+                        proposed_evaluation,
+                        proposed_eligible,
+                        proposed_pressure,
+                        proposed_uncovered,
+                        proposed_barrier_excess,
+                        proposed_separator_pressure,
+                        proposed_embedding_lower_bound,
+                    )
+                )
+                if not embedding_first:
+                    neighbors.sort(
+                        key=lambda neighbor: (
+                            _barrier_character_objective_key(
+                                int(neighbor.eligible_characters or 0),
+                                int(
+                                    neighbor.uncovered_character_pairs
+                                    or 0
+                                ),
+                                int(
+                                    neighbor.separator_barrier_excess
+                                    or 0
+                                ),
+                                int(neighbor.separator_pressure or 0),
+                                int(neighbor.character_pressure or 0),
+                                target_characters,
+                            ),
+                            neighbor.evaluation.delta,
+                            neighbor.evaluation.frequency_pressure,
+                            neighbor.family,
+                        )
+                    )
+                    if len(neighbors) > neighbor_limit:
+                        neighbors.pop()
+            if neighbors and embedding_first:
+                neighbors.sort(
+                    key=lambda neighbor: (
+                        _embedding_provisional_objective_key(
+                            int(neighbor.embedding_cap_lower_bound or 0),
+                            int(neighbor.eligible_characters or 0),
+                            int(neighbor.character_pressure or 0),
+                            frequency_cap,
+                            target_characters,
+                        ),
+                        neighbor.evaluation.delta,
+                        neighbor.evaluation.frequency_pressure,
+                        neighbor.family,
+                    )
+                )
+                neighbors = neighbors[: 4 * neighbor_limit]
+                covered_neighbors = []
+                for provisional in neighbors:
+                    assert (
+                        provisional.embedding_cap_lower_bound is not None
+                    )
+                    proposal_ideal_sizes = _principal_ideal_sizes(
+                        provisional.family
+                    )
+                    proposal_frequencies = tuple(
+                        len(provisional.family)
+                        - proposal_ideal_sizes[witness]
+                        for witness in provisional.family
+                    )
+                    (
+                        proposed_uncovered,
+                        proposed_barrier_excess,
+                        proposed_separator_pressure,
+                    ) = _principal_character_conflict_metrics(
+                        provisional.family,
+                        proposal_frequencies,
+                        frequency_cap,
+                    )
+                    greedy_columns = len(
+                        _greedy_principal_cover_indices(
+                            provisional.family,
+                            proposal_frequencies,
+                            provisional.embedding_cap_lower_bound,
+                        )
+                    )
+                    covered_neighbors.append(
+                        replace(
+                            provisional,
+                            uncovered_character_pairs=(
+                                proposed_uncovered
+                            ),
+                            separator_barrier_excess=(
+                                proposed_barrier_excess
+                            ),
+                            separator_pressure=proposed_separator_pressure,
+                            greedy_cover_columns=greedy_columns,
+                        )
+                    )
+                covered_neighbors.sort(
+                    key=lambda neighbor: (
+                        _embedding_objective_key(
+                            int(neighbor.embedding_cap_lower_bound or 0),
+                            int(neighbor.greedy_cover_columns or 0),
+                            int(neighbor.eligible_characters or 0),
+                            int(neighbor.uncovered_character_pairs or 0),
+                            int(neighbor.separator_barrier_excess or 0),
+                            int(neighbor.separator_pressure or 0),
+                            int(neighbor.character_pressure or 0),
+                            frequency_cap,
+                            target_characters,
+                        ),
+                        neighbor.evaluation.delta,
+                        neighbor.evaluation.frequency_pressure,
+                        neighbor.family,
+                    )
+                )
+                neighbors = covered_neighbors[:neighbor_limit]
+            if neighbors:
+                break
+
+        if not neighbors:
+            continue
+        attempted += 1
+        neighbor = rng.choice(neighbors)
+        assert neighbor.eligible_characters is not None
+        assert neighbor.uncovered_character_pairs is not None
+        assert neighbor.character_pressure is not None
+        assert neighbor.separator_barrier_excess is not None
+        assert neighbor.separator_pressure is not None
+        if embedding_first:
+            assert embedding_lower_bound is not None
+            assert greedy_cover_columns is not None
+            assert neighbor.embedding_cap_lower_bound is not None
+            assert neighbor.greedy_cover_columns is not None
+            current_energy = _embedding_objective_energy(
+                embedding_lower_bound,
+                greedy_cover_columns,
+                eligible,
+                uncovered,
+                barrier_excess,
+                separator_pressure,
+                pressure,
+                frequency_cap,
+                target_characters,
+                target_size,
+            )
+            proposed_energy = _embedding_objective_energy(
+                neighbor.embedding_cap_lower_bound,
+                neighbor.greedy_cover_columns,
+                neighbor.eligible_characters,
+                neighbor.uncovered_character_pairs,
+                neighbor.separator_barrier_excess,
+                neighbor.separator_pressure,
+                neighbor.character_pressure,
+                frequency_cap,
+                target_characters,
+                target_size,
+            )
+        else:
+            current_energy = _barrier_character_objective_energy(
+                eligible,
+                uncovered,
+                barrier_excess,
+                separator_pressure,
+                pressure,
+                target_characters,
+                target_size,
+            )
+            proposed_energy = _barrier_character_objective_energy(
+                neighbor.eligible_characters,
+                neighbor.uncovered_character_pairs,
+                neighbor.separator_barrier_excess,
+                neighbor.separator_pressure,
+                neighbor.character_pressure,
+                target_characters,
+                target_size,
+            )
+        fraction = step / max(1, iterations - 1)
+        temperature = initial_temperature * (
+            final_temperature / initial_temperature
+        ) ** fraction
+        energy_increase = proposed_energy - current_energy
+        if energy_increase <= 0 or rng.random() < math.exp(
+            -energy_increase / temperature
+        ):
+            family = neighbor.family
+            eligible = neighbor.eligible_characters
+            uncovered = neighbor.uncovered_character_pairs
+            barrier_excess = neighbor.separator_barrier_excess
+            separator_pressure = neighbor.separator_pressure
+            pressure = neighbor.character_pressure
+            embedding_lower_bound = (
+                neighbor.embedding_cap_lower_bound
+                if embedding_first
+                else None
+            )
+            greedy_cover_columns = (
+                neighbor.greedy_cover_columns
+                if embedding_first
+                else None
+            )
+            accepted += 1
+
+        if embedding_first:
+            assert embedding_lower_bound is not None
+            assert greedy_cover_columns is not None
+            assert best_embedding_lower_bound is not None
+            assert best_greedy_cover_columns is not None
+            improved = _embedding_objective_key(
+                embedding_lower_bound,
+                greedy_cover_columns,
+                eligible,
+                uncovered,
+                barrier_excess,
+                separator_pressure,
+                pressure,
+                frequency_cap,
+                target_characters,
+            ) < _embedding_objective_key(
+                best_embedding_lower_bound,
+                best_greedy_cover_columns,
+                best_eligible,
+                best_uncovered,
+                best_barrier_excess,
+                best_separator_pressure,
+                best_pressure,
+                frequency_cap,
+                target_characters,
+            )
+        else:
+            improved = _barrier_character_objective_key(
+                eligible,
+                uncovered,
+                barrier_excess,
+                separator_pressure,
+                pressure,
+                target_characters,
+            ) < _barrier_character_objective_key(
+                best_eligible,
+                best_uncovered,
+                best_barrier_excess,
+                best_separator_pressure,
+                best_pressure,
+                target_characters,
+            )
+        if improved:
+            best_family = family
+            best_eligible = eligible
+            best_uncovered = uncovered
+            best_pressure = pressure
+            best_barrier_excess = barrier_excess
+            best_separator_pressure = separator_pressure
+            best_embedding_lower_bound = embedding_lower_bound
+            best_greedy_cover_columns = greedy_cover_columns
+
+    return CharacterAnnealResult(
+        seed,
+        best_family,
+        best_eligible,
+        best_uncovered,
+        best_pressure,
+        iterations,
+        attempted,
+        accepted,
+        time.monotonic() - started,
+        best_barrier_excess,
+        best_separator_pressure,
+        best_embedding_lower_bound,
+        best_greedy_cover_columns,
+    )
+
+
 def best_swap_neighbor(
     family: Iterable[int],
     universe_size: int,
@@ -1329,7 +2246,15 @@ def main() -> int:
     parser.add_argument("--include-empty", action="store_true")
     parser.add_argument(
         "--search-mode",
-        choices=("anneal", "beam", "character-descent", "character-beam"),
+        choices=(
+            "anneal",
+            "beam",
+            "character-descent",
+            "character-beam",
+            "character-anneal",
+            "sampled-character-anneal",
+            "sampled-embedding-anneal",
+        ),
         default="anneal",
     )
     parser.add_argument("--iterations", type=int, default=2_000)
@@ -1347,6 +2272,7 @@ def main() -> int:
     parser.add_argument("--beam-width", type=int, default=4)
     parser.add_argument("--beam-depth", type=int, default=3)
     parser.add_argument("--neighbor-limit", type=int, default=20)
+    parser.add_argument("--pair-attempt-limit", type=int, default=64)
     parser.add_argument("--principal-character-cap", type=int)
     parser.add_argument("--principal-character-target", type=int, default=13)
     parser.add_argument("--output-directory", type=Path, default=Path("results"))
@@ -1354,6 +2280,304 @@ def main() -> int:
 
     family, universe_size = _read_bitsets(args.source)
     args.output_directory.mkdir(parents=True, exist_ok=True)
+    if args.search_mode == "sampled-embedding-anneal":
+        if args.principal_character_cap is None:
+            parser.error(
+                "--principal-character-cap is required for "
+                "sampled-embedding-anneal"
+            )
+        if not args.seeds:
+            parser.error(
+                "--seeds is required for sampled-embedding-anneal"
+            )
+        for seed in args.seeds:
+            result = sampled_character_two_swap_anneal(
+                family,
+                universe_size,
+                args.target_size,
+                args.include_empty,
+                args.principal_character_cap,
+                args.principal_character_target,
+                seed,
+                args.iterations,
+                args.neighbor_limit,
+                args.pair_attempt_limit,
+                args.minimum_weight,
+                args.initial_temperature,
+                args.final_temperature,
+                embedding_first=True,
+            )
+            if (
+                result.embedding_cap_lower_bound is None
+                or result.greedy_cover_columns is None
+            ):
+                raise AssertionError("embedding metrics were not populated")
+            stem = (
+                f"sampled_embedding_anneal_m{universe_size}"
+                f"_n{args.target_size}"
+                f"_cap{args.principal_character_cap}"
+                f"_lowerbound{result.embedding_cap_lower_bound}"
+                f"_greedy{result.greedy_cover_columns}"
+                f"_eligible{result.eligible_characters}"
+                f"_uncovered{result.uncovered_character_pairs}"
+                f"_barrier{result.separator_barrier_excess}"
+                f"_empty{int(args.include_empty)}_seed{seed}"
+            )
+            certificate = args.output_directory / f"{stem}.txt"
+            metadata = args.output_directory / f"{stem}.json"
+            certificate.write_text(
+                "\n".join(
+                    f"{member:0{universe_size}b}"
+                    for member in result.family
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            metadata.write_text(
+                json.dumps(
+                    {
+                        "source": str(args.source),
+                        "search_mode": "sampled-embedding-anneal",
+                        "objective_version": "threshold-crossing-v2",
+                        "evidence_class": "heuristic",
+                        "seed": seed,
+                        "frequency_cap": args.principal_character_cap,
+                        "target_characters": (
+                            args.principal_character_target
+                        ),
+                        "minimum_weight": args.minimum_weight,
+                        "iterations": result.iterations,
+                        "neighbor_limit": args.neighbor_limit,
+                        "pair_attempt_limit": args.pair_attempt_limit,
+                        "initial_temperature": args.initial_temperature,
+                        "final_temperature": args.final_temperature,
+                        "attempted_moves": result.attempted_moves,
+                        "accepted_moves": result.accepted_moves,
+                        "embedding_cap_lower_bound": (
+                            result.embedding_cap_lower_bound
+                        ),
+                        "greedy_cover_columns": (
+                            result.greedy_cover_columns
+                        ),
+                        "eligible_characters": (
+                            result.eligible_characters
+                        ),
+                        "uncovered_character_pairs": (
+                            result.uncovered_character_pairs
+                        ),
+                        "separator_barrier_excess": (
+                            result.separator_barrier_excess
+                        ),
+                        "separator_pressure": result.separator_pressure,
+                        "character_pressure": result.character_pressure,
+                        "elapsed_seconds": result.elapsed_seconds,
+                    },
+                    indent=2,
+                    sort_keys=True,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            print(
+                f"mode=sampled-embedding-anneal seed={seed} "
+                f"lowerbound={result.embedding_cap_lower_bound} "
+                f"greedy={result.greedy_cover_columns} "
+                f"eligible={result.eligible_characters} "
+                f"uncovered={result.uncovered_character_pairs} "
+                f"barrier={result.separator_barrier_excess} "
+                f"accepted={result.accepted_moves}/"
+                f"{result.attempted_moves} "
+                f"seconds={result.elapsed_seconds:.3f} "
+                f"certificate={certificate}",
+                flush=True,
+            )
+        return 0
+    if args.search_mode == "sampled-character-anneal":
+        if args.principal_character_cap is None:
+            parser.error(
+                "--principal-character-cap is required for "
+                "sampled-character-anneal"
+            )
+        if not args.seeds:
+            parser.error(
+                "--seeds is required for sampled-character-anneal"
+            )
+        for seed in args.seeds:
+            result = sampled_character_two_swap_anneal(
+                family,
+                universe_size,
+                args.target_size,
+                args.include_empty,
+                args.principal_character_cap,
+                args.principal_character_target,
+                seed,
+                args.iterations,
+                args.neighbor_limit,
+                args.pair_attempt_limit,
+                args.minimum_weight,
+                args.initial_temperature,
+                args.final_temperature,
+            )
+            stem = (
+                f"sampled_character_anneal_m{universe_size}"
+                f"_n{args.target_size}"
+                f"_cap{args.principal_character_cap}"
+                f"_eligible{result.eligible_characters}"
+                f"_uncovered{result.uncovered_character_pairs}"
+                f"_barrier{result.separator_barrier_excess}"
+                f"_separatorpressure{result.separator_pressure}"
+                f"_pressure{result.character_pressure}"
+                f"_empty{int(args.include_empty)}_seed{seed}"
+            )
+            certificate = args.output_directory / f"{stem}.txt"
+            metadata = args.output_directory / f"{stem}.json"
+            certificate.write_text(
+                "\n".join(
+                    f"{member:0{universe_size}b}" for member in result.family
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            metadata.write_text(
+                json.dumps(
+                    {
+                        "source": str(args.source),
+                        "search_mode": "sampled-character-anneal",
+                        "seed": seed,
+                        "frequency_cap": args.principal_character_cap,
+                        "target_characters": (
+                            args.principal_character_target
+                        ),
+                        "minimum_weight": args.minimum_weight,
+                        "iterations": result.iterations,
+                        "neighbor_limit": args.neighbor_limit,
+                        "pair_attempt_limit": args.pair_attempt_limit,
+                        "initial_temperature": args.initial_temperature,
+                        "final_temperature": args.final_temperature,
+                        "attempted_moves": result.attempted_moves,
+                        "accepted_moves": result.accepted_moves,
+                        "eligible_characters": (
+                            result.eligible_characters
+                        ),
+                        "uncovered_character_pairs": (
+                            result.uncovered_character_pairs
+                        ),
+                        "separator_barrier_excess": (
+                            result.separator_barrier_excess
+                        ),
+                        "separator_pressure": result.separator_pressure,
+                        "character_pressure": (
+                            result.character_pressure
+                        ),
+                        "elapsed_seconds": result.elapsed_seconds,
+                    },
+                    indent=2,
+                    sort_keys=True,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            print(
+                f"mode=sampled-character-anneal seed={seed} "
+                f"eligible={result.eligible_characters} "
+                f"uncovered={result.uncovered_character_pairs} "
+                f"barrier={result.separator_barrier_excess} "
+                f"separatorpressure={result.separator_pressure} "
+                f"pressure={result.character_pressure} "
+                f"accepted={result.accepted_moves}/"
+                f"{result.attempted_moves} "
+                f"seconds={result.elapsed_seconds:.3f} "
+                f"certificate={certificate}",
+                flush=True,
+            )
+        return 0
+    if args.search_mode == "character-anneal":
+        if args.principal_character_cap is None:
+            parser.error(
+                "--principal-character-cap is required for character-anneal"
+            )
+        if not args.seeds:
+            parser.error(
+                "--seeds is required for character-anneal"
+            )
+        for seed in args.seeds:
+            result = character_two_swap_anneal(
+                family,
+                universe_size,
+                args.target_size,
+                args.include_empty,
+                args.principal_character_cap,
+                args.principal_character_target,
+                seed,
+                args.iterations,
+                args.neighbor_limit,
+                args.minimum_weight,
+                args.initial_temperature,
+                args.final_temperature,
+            )
+            stem = (
+                f"character_anneal_m{universe_size}_n{args.target_size}"
+                f"_cap{args.principal_character_cap}"
+                f"_eligible{result.eligible_characters}"
+                f"_uncovered{result.uncovered_character_pairs}"
+                f"_pressure{result.character_pressure}"
+                f"_empty{int(args.include_empty)}_seed{seed}"
+            )
+            certificate = args.output_directory / f"{stem}.txt"
+            metadata = args.output_directory / f"{stem}.json"
+            certificate.write_text(
+                "\n".join(
+                    f"{member:0{universe_size}b}" for member in result.family
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            metadata.write_text(
+                json.dumps(
+                    {
+                        "source": str(args.source),
+                        "search_mode": "character-anneal",
+                        "seed": seed,
+                        "frequency_cap": args.principal_character_cap,
+                        "target_characters": (
+                            args.principal_character_target
+                        ),
+                        "minimum_weight": args.minimum_weight,
+                        "iterations": result.iterations,
+                        "neighbor_limit": args.neighbor_limit,
+                        "initial_temperature": args.initial_temperature,
+                        "final_temperature": args.final_temperature,
+                        "attempted_moves": result.attempted_moves,
+                        "accepted_moves": result.accepted_moves,
+                        "eligible_characters": (
+                            result.eligible_characters
+                        ),
+                        "uncovered_character_pairs": (
+                            result.uncovered_character_pairs
+                        ),
+                        "character_pressure": (
+                            result.character_pressure
+                        ),
+                        "elapsed_seconds": result.elapsed_seconds,
+                    },
+                    indent=2,
+                    sort_keys=True,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            print(
+                f"mode=character-anneal seed={seed} "
+                f"eligible={result.eligible_characters} "
+                f"uncovered={result.uncovered_character_pairs} "
+                f"pressure={result.character_pressure} "
+                f"accepted={result.accepted_moves}/"
+                f"{result.attempted_moves} "
+                f"seconds={result.elapsed_seconds:.3f} "
+                f"certificate={certificate}",
+                flush=True,
+            )
+        return 0
     if args.search_mode == "character-beam":
         if args.principal_character_cap is None:
             parser.error(
