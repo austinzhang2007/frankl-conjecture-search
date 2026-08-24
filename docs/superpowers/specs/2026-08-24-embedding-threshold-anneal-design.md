@@ -65,8 +65,9 @@ of the chosen pair remain exhaustive.
   `embedding_cap_lower_bound` and `greedy_cover_columns` fields.
 - `_principal_embedding_lower_bound(family, frequencies, target_characters)`
   returns the proved integer lower bound `L`.
-- `_greedy_principal_cover_size(family, frequencies, cap)` returns `G` and
-  raises on inconsistent frequency alignment.
+- `_greedy_principal_cover_indices(family, frequencies, cap)` returns the
+  deterministic selected witness indices; their count is `G`.  It raises on
+  inconsistent frequency alignment or a cap that cannot separate the rows.
 - `sampled_character_two_swap_anneal(..., embedding_first=False)` preserves
   the old seeded behavior by default.  The new CLI mode passes
   `embedding_first=True`.
